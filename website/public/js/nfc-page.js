@@ -190,6 +190,7 @@ export function initNfcPage({
   downloadBlob = defaultDownloadBlob,
 } = {}) {
   const runner = createSolverRunner({ createWorker });
+  const webSerialSupported = WebSerialTransport.supported();
 
   const state = {
     session: null,
@@ -335,6 +336,87 @@ export function initNfcPage({
     return uniqueKeys;
   }
 
+  function updateResultsActions({
+    hasUniqueKeys = getUniqueRecoveredKeys().length > 0,
+    fallbacks = [],
+  } = {}) {
+    const copyAllBtn = $("copy-all-btn");
+    const downloadDictBtn = $("download-dict-btn");
+    const saveFlipperBtn = $("save-flipper-btn");
+    const connected = Boolean(state.session && !state.session.closed);
+    const connecting = Boolean(conn?.connecting);
+    const sdPresent = Boolean(state.device?.sdPresent);
+    const actionFallbacks = state.busy
+      ? [...fallbacks, downloadDictBtn, copyAllBtn]
+      : [downloadDictBtn, copyAllBtn, ...fallbacks];
+
+    if (copyAllBtn) {
+      setHiddenWithFocus(copyAllBtn, !hasUniqueKeys, fallbacks);
+    }
+
+    if (!hasUniqueKeys) {
+      if (downloadDictBtn) {
+        downloadDictBtn.classList.remove("primary");
+        setHiddenWithFocus(downloadDictBtn, true, fallbacks);
+      }
+      if (saveFlipperBtn) {
+        saveFlipperBtn.classList.remove("primary");
+        saveFlipperBtn.removeAttribute("title");
+        setHiddenWithFocus(saveFlipperBtn, true, fallbacks);
+        setDisabledWithFocus(saveFlipperBtn, true, fallbacks);
+      }
+      return;
+    }
+
+    if (downloadDictBtn) {
+      setHiddenWithFocus(downloadDictBtn, false, fallbacks);
+    }
+
+    if (!webSerialSupported) {
+      if (downloadDictBtn) downloadDictBtn.classList.add("primary");
+      if (saveFlipperBtn) {
+        saveFlipperBtn.classList.remove("primary");
+        saveFlipperBtn.removeAttribute("title");
+        setHiddenWithFocus(saveFlipperBtn, true, actionFallbacks);
+        setDisabledWithFocus(saveFlipperBtn, true, actionFallbacks);
+      }
+      return;
+    }
+
+    if (!connected) {
+      if (downloadDictBtn) downloadDictBtn.classList.add("primary");
+      if (saveFlipperBtn) {
+        saveFlipperBtn.textContent = "Connect Flipper to save";
+        saveFlipperBtn.classList.remove("primary");
+        saveFlipperBtn.removeAttribute("title");
+        setHiddenWithFocus(saveFlipperBtn, false, actionFallbacks);
+        setDisabledWithFocus(saveFlipperBtn, state.busy || connecting, actionFallbacks);
+      }
+      return;
+    }
+
+    if (sdPresent) {
+      if (downloadDictBtn) downloadDictBtn.classList.remove("primary");
+      if (saveFlipperBtn) {
+        saveFlipperBtn.textContent = "Save to Flipper";
+        saveFlipperBtn.classList.add("primary");
+        saveFlipperBtn.removeAttribute("title");
+        setHiddenWithFocus(saveFlipperBtn, false, actionFallbacks);
+        setDisabledWithFocus(saveFlipperBtn, state.busy || connecting, actionFallbacks);
+      }
+      return;
+    }
+
+    if (downloadDictBtn) downloadDictBtn.classList.add("primary");
+    if (saveFlipperBtn) {
+      saveFlipperBtn.textContent = "Save to Flipper";
+      saveFlipperBtn.classList.remove("primary");
+      saveFlipperBtn.title = "Insert an SD card to save to Flipper";
+      setHiddenWithFocus(saveFlipperBtn, false, actionFallbacks);
+      setDisabledWithFocus(saveFlipperBtn, true, actionFallbacks);
+    }
+  }
+
   function updateControls() {
     const connected = Boolean(state.session && !state.session.closed);
     const hasUniqueKeys = getUniqueRecoveredKeys().length > 0;
@@ -345,7 +427,6 @@ export function initNfcPage({
     const logPickBtn = $("log-pick-btn");
     const logFileInput = $("log-file-input");
     const logDropzone = $("log-dropzone");
-    const saveFlipperBtn = $("save-flipper-btn");
     const clearLogBtn = $("clear-log-btn");
     const timeoutSec = $("timeout-sec");
     const disconnectBtn = $("disconnect");
@@ -374,11 +455,7 @@ export function initNfcPage({
     setDisabledWithFocus(logPickBtn, state.busy, disableFallbacks);
     setDisabledWithFocus(logFileInput, state.busy, disableFallbacks);
     if (logDropzone) logDropzone.classList.toggle("is-disabled", state.busy);
-    setDisabledWithFocus(
-      saveFlipperBtn,
-      !connected || state.busy || !hasUniqueKeys,
-      disableFallbacks,
-    );
+    updateResultsActions({ hasUniqueKeys, fallbacks: disableFallbacks });
 
     if (cancelBtn && !state.busy) {
       setHiddenWithFocus(cancelBtn, true, idleFallbacks);
@@ -538,8 +615,6 @@ export function initNfcPage({
     const tbody = $("results-body");
     const summary = $("results-summary");
     const copyAllBtn = $("copy-all-btn");
-    const downloadDictBtn = $("download-dict-btn");
-    const saveFlipperBtn = $("save-flipper-btn");
     if (!panel || !tbody) return;
 
     const resultFallbacks = [
@@ -558,12 +633,7 @@ export function initNfcPage({
       renderedRows.length = 0;
       uniqueKeys.clear();
       renderedResultsRef = state.results;
-      if (copyAllBtn) copyAllBtn.hidden = true;
-      if (downloadDictBtn) downloadDictBtn.hidden = true;
-      if (saveFlipperBtn) {
-        saveFlipperBtn.hidden = true;
-        saveFlipperBtn.disabled = true;
-      }
+      updateResultsActions({ hasUniqueKeys: false, fallbacks: resultFallbacks });
       setStatus("results-status", "");
       return;
     }
@@ -632,21 +702,7 @@ export function initNfcPage({
     if (summary) {
       summary.textContent = `${uniqueKeys.size} unique key${uniqueKeys.size === 1 ? "" : "s"} recovered across ${state.results.length} row${state.results.length === 1 ? "" : "s"}.`;
     }
-    if (copyAllBtn) {
-      setHiddenWithFocus(copyAllBtn, !hasUniqueKeys, resultFallbacks);
-    }
-    if (downloadDictBtn) {
-      setHiddenWithFocus(downloadDictBtn, !hasUniqueKeys, resultFallbacks);
-    }
-    if (saveFlipperBtn) {
-      const connected = Boolean(state.session && !state.session.closed);
-      setHiddenWithFocus(saveFlipperBtn, !hasUniqueKeys, resultFallbacks);
-      setDisabledWithFocus(
-        saveFlipperBtn,
-        !connected || state.busy || !hasUniqueKeys,
-        resultFallbacks,
-      );
-    }
+    updateResultsActions({ hasUniqueKeys, fallbacks: resultFallbacks });
 
     if (focusKey || focusInTbody) {
       restoreFocusKey(tbody, focusKey, [copyAllBtn, ...resultFallbacks]);
@@ -703,6 +759,14 @@ export function initNfcPage({
 
   async function saveResultsToFlipper() {
     if (!state.session || state.session.closed || state.busy) return;
+    if (!state.device?.sdPresent) {
+      setStatus(
+        "results-status",
+        "Insert an SD card in your Flipper Zero to save the user dictionary.",
+        "warn",
+      );
+      return;
+    }
     const uniqueKeys = getUniqueRecoveredKeys();
     if (uniqueKeys.length === 0) return;
 
@@ -1181,6 +1245,9 @@ export function initNfcPage({
   const conn = new FlipperConnection({
     log,
     canAutoReconnect: () => !state.busy,
+    onStateChange: () => {
+      updateControls();
+    },
     onConnected: async ({ session }) => {
       state.session = session;
       state.writeVerified = false;
@@ -1241,7 +1308,6 @@ export function initNfcPage({
 
   // ---- Wire DOM listeners ------------------------------------------------
 
-  const webSerialSupported = WebSerialTransport.supported();
   if (!webSerialSupported) {
     if ($("usb-unsupported")) $("usb-unsupported").hidden = false;
     if ($("usb-controls")) $("usb-controls").hidden = true;
@@ -1368,7 +1434,14 @@ export function initNfcPage({
     $("download-dict-btn").addEventListener("click", downloadUserDictionary);
   }
   if ($("save-flipper-btn")) {
-    $("save-flipper-btn").addEventListener("click", saveResultsToFlipper);
+    $("save-flipper-btn").addEventListener("click", () => {
+      if (!webSerialSupported || state.busy || conn.connecting) return;
+      if (!state.session || state.session.closed) {
+        handleConnectClick();
+        return;
+      }
+      saveResultsToFlipper();
+    });
   }
 
   window.addEventListener("pagehide", () => {
