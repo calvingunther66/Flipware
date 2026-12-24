@@ -301,6 +301,32 @@ FuriHalNfcError furi_hal_nfc_iso14443a_listener_set_col_res_data(
     return furi_hal_nfc_iso14443a_listener_set_col_res_data_ex(uid, uid_len, atqa, sak, 0x04);
 }
 
+#define FURI_HAL_NFC_ISO14443A_TX_TIMEOUT_BASE_MS (10U)
+#define FURI_HAL_NFC_ISO14443A_BITRATE_KBPS       (106U)
+#define FURI_HAL_NFC_ISO14443A_BITS_PER_BYTE      (9U)
+
+uint32_t furi_hal_nfc_iso14443a_listener_tx_timeout_ms(size_t tx_bits) {
+    if(tx_bits == 0) {
+        return FURI_HAL_NFC_ISO14443A_TX_TIMEOUT_BASE_MS;
+    }
+
+    /* At 106 kbit/s, each byte is 8 data bits + 1 parity bit (9 bits on air).
+     * Round up partial bytes and round up the resulting millisecond duration. */
+    size_t tx_bytes = (tx_bits / 8U) + ((tx_bits % 8U) ? 1U : 0U);
+    const size_t max_bytes = (UINT32_MAX - FURI_HAL_NFC_ISO14443A_TX_TIMEOUT_BASE_MS -
+                              (FURI_HAL_NFC_ISO14443A_BITRATE_KBPS - 1U)) /
+                             FURI_HAL_NFC_ISO14443A_BITS_PER_BYTE;
+    if(tx_bytes > max_bytes) {
+        return UINT32_MAX;
+    }
+
+    uint32_t on_air_bits = (uint32_t)tx_bytes * FURI_HAL_NFC_ISO14443A_BITS_PER_BYTE;
+    uint32_t tx_time_ms = (on_air_bits + FURI_HAL_NFC_ISO14443A_BITRATE_KBPS - 1U) /
+                          FURI_HAL_NFC_ISO14443A_BITRATE_KBPS;
+
+    return tx_time_ms + FURI_HAL_NFC_ISO14443A_TX_TIMEOUT_BASE_MS;
+}
+
 FuriHalNfcError furi_hal_nfc_iso4443a_listener_tx(
     const FuriHalSpiBusHandle* handle,
     const uint8_t* tx_data,
@@ -311,7 +337,9 @@ FuriHalNfcError furi_hal_nfc_iso4443a_listener_tx(
         error = furi_hal_nfc_common_fifo_tx(handle, tx_data, tx_bits);
         if(error != FuriHalNfcErrorNone) break;
 
-        bool tx_end = furi_hal_nfc_event_wait_for_specific_irq(handle, ST25R3916_IRQ_MASK_TXE, 10);
+        uint32_t timeout_ms = furi_hal_nfc_iso14443a_listener_tx_timeout_ms(tx_bits);
+        bool tx_end =
+            furi_hal_nfc_event_wait_for_specific_irq(handle, ST25R3916_IRQ_MASK_TXE, timeout_ms);
         if(!tx_end) {
             error = FuriHalNfcErrorCommunicationTimeout;
             break;

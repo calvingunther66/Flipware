@@ -27,6 +27,7 @@ tag with no section of its own fails the release job.
 ## Unreleased
 
 ### Fixed
+- NFC: scaled ISO14443-A listener TXE wait timeout by frame time-on-air plus 10 ms and expanded ISO14443-3A listener TX and NFC Emu Trace frame buffers to 258 bytes so 64-page Ultralight `FAST_READ` replies transmit and trace without timeouts or crashes (ported from Unleashed PR #1313)
 - NFC / FeliCa: hardened the FeliCa poller against malformed or truncated Polling, Read Without Encryption, and Write Without Encryption responses by validating frame length, response code, and `block_count` before dereferencing fields or copying block data
 - NFC: hardened the NDEF supported-card parser against stack overflow from nested SmartPoster tags by enforcing exact record type lengths and a SmartPoster recursion depth limit
 - Website `/update/` and `/cli/`: keep Connect and Disconnect buttons keyboard-focusable with `aria-disabled="true"` and `aria-busy="true"` during pending Web Serial handshakes and teardowns instead of dropping focus to `document.body`

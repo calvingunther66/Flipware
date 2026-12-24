@@ -100,8 +100,8 @@ typedef struct {
     uint16_t duration;
     uint16_t data_len;
     bool is_response;
-    uint8_t frame[256];
-    uint8_t parity[32];
+    uint8_t frame[NFC_TRACE_MAX_FRAME_BYTES];
+    uint8_t parity[(NFC_TRACE_MAX_FRAME_BYTES + 7U) / 8U];
     size_t parity_len;
 } Pm3ParsedRecord;
 
@@ -120,7 +120,7 @@ static size_t
 
         uint16_t dlen = lf & 0x7FFFU;
         bool is_resp = (lf & 0x8000U) != 0;
-        assert(dlen > 0 && dlen <= 256);
+        assert(dlen > 0 && dlen <= NFC_TRACE_MAX_FRAME_BYTES);
         size_t plen = (dlen - 1U) / 8U + 1U;
         assert(pos + dlen + plen <= len);
 
@@ -345,10 +345,59 @@ static void test_ring_buffer_wrap_eviction(void) {
     nfc_trace_free(trace);
 }
 
+static void test_max_frame_258_and_259_reject(void) {
+    NfcTrace* trace = nfc_trace_alloc();
+    assert(trace != NULL);
+
+    uint8_t frame258[258];
+    uint8_t parity258[33];
+    for(size_t i = 0; i < sizeof(frame258); i++) {
+        frame258[i] = (uint8_t)(i ^ 0x5AU);
+    }
+    memset(parity258, 0xA5, sizeof(parity258));
+
+    /* 258-byte frame without parity (standard ISO14443-A 256B + 2B CRC) is accepted */
+    nfc_trace_append(trace, 1000, true, frame258, NULL, sizeof(frame258) * 8U);
+    assert(nfc_trace_count(trace) == 1);
+
+    /* 258-byte frame with custom parity is accepted */
+    nfc_trace_append(trace, 2000, false, frame258, parity258, sizeof(frame258) * 8U);
+    assert(nfc_trace_count(trace) == 2);
+
+    /* 259-byte frame exceeds NFC_TRACE_MAX_FRAME_BYTES and is rejected */
+    uint8_t frame259[259];
+    memset(frame259, 0xCC, sizeof(frame259));
+    nfc_trace_append(trace, 3000, true, frame259, NULL, sizeof(frame259) * 8U);
+    assert(nfc_trace_count(trace) == 2);
+
+    /* Export also rejects 259-byte frames and encodes 258-byte frames */
+    uint8_t enc_buf[320];
+    assert(
+        nfc_trace_export_encode_record(
+            3000, true, sizeof(frame259) * 8U, frame259, NULL, enc_buf, sizeof(enc_buf)) == 0);
+
+    Storage storage = {0};
+    assert(nfc_trace_export_save(trace, &storage, "Max258"));
+    Pm3ParsedRecord recs[4];
+    size_t n = pm3_parse_trace(storage.written, storage.written_len, recs, 4);
+    assert(n == 2);
+    assert(recs[0].data_len == 258);
+    assert(recs[0].is_response);
+    assert(recs[0].parity_len == 33);
+    assert(memcmp(recs[0].frame, frame258, 258) == 0);
+    assert(recs[1].data_len == 258);
+    assert(!recs[1].is_response);
+    assert(recs[1].parity_len == 33);
+    assert(memcmp(recs[1].frame, frame258, 258) == 0);
+
+    nfc_trace_free(trace);
+}
+
 int main(void) {
     test_pm3_export_unanswered_and_parity();
     test_capture_callback_cyccnt();
     test_ring_buffer_wrap_eviction();
+    test_max_frame_258_and_259_reject();
     printf("nfc_emu_trace: all tests passed\n");
     return 0;
 }
