@@ -29,7 +29,7 @@
 /* Minimal CC1101 preset register arrays referenced by subghz_setting_load_default_region().
  * Each ends with 0x00, 0x00 followed by an 8-byte PA table. */
 #define STUB_CC1101_PRESET \
-    { 0x02, 0x0D, 0x00, 0x00, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 }
+    {0x02, 0x0D, 0x00, 0x00, 0x00, 0xC0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}
 
 const uint8_t subghz_device_cc1101_preset_ook_270khz_async_regs[] = STUB_CC1101_PRESET;
 const uint8_t subghz_device_cc1101_preset_ook_650khz_async_regs[] = STUB_CC1101_PRESET;

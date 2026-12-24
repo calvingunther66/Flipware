@@ -882,8 +882,18 @@ static void test_import_partial_write_error_mid_batch(void) {
     assert(h.notifications.error_count == 1);
     assert(h.notifications.success_count == 0);
     assert(g_dolphin_key_add_count == 0);
+    assert(h.scene_manager.prev_scene_calls == 0);
+    assert(h.view_dispatcher.switch_count == 1);
+    assert(h.view_dispatcher.current_view == NfcViewPopup);
+    assert(h.popup.callback != NULL);
+    h.popup.callback(h.popup.context);
+    SceneManagerEvent ev = {
+        .type = SceneManagerEventTypeCustom,
+        .event = NfcCustomEventViewExit,
+    };
+    assert(nfc_scene_key_dict_import_on_event(&h.app, ev));
     assert(h.scene_manager.prev_scene_calls == 1);
-    assert(h.view_dispatcher.switch_count == 0);
+    nfc_scene_key_dict_import_on_exit(&h.app);
     assert(g_storage->record_open_count == 0);
     // Stopped immediately on the 2nd key without attempting the 3rd key
     assert(g_storage->write_calls == 2);

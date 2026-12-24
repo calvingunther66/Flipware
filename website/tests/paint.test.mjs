@@ -2602,6 +2602,9 @@ test("/paint/ ignores secondary pointer IDs during active strokes and supports s
     );
   } finally {
     cleanup();
+  }
+});
+
 test("paint stage auto-scrolls when Arrow keys move kbdCursor beyond clipped edges", () => {
   const env = setupPaintDom();
   try {
