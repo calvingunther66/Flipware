@@ -8,7 +8,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define UNUSED(x) ((void)(x))
+#define UNUSED(x)     ((void)(x))
+#define furi_check(x) assert(x)
 
 typedef struct FuriTimer FuriTimer;
 typedef struct FuriEventFlag FuriEventFlag;

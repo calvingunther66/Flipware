@@ -30,6 +30,7 @@ static void u2f_scene_menu_callback(void* context, uint32_t index) {
 
 void u2f_scene_menu_on_enter(void* context) {
     U2fApp* app = context;
+    app->passkey_search_query[0] = '\0';
     submenu_reset(app->submenu);
     submenu_set_header(app->submenu, "U2F & Passkeys");
 

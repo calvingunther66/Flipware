@@ -10,9 +10,11 @@ OUT="${TMPDIR:-/tmp}/u2f_passkey_delete_test"
 ${CC:-gcc} -std=gnu17 -O0 -g -Wall -Wextra -Werror \
     -fsanitize=address,undefined -fno-sanitize-recover=all \
     -I"$HERE/stub" \
+    -I"$ROOT/lib" \
     -I"$ROOT/applications/services" \
     -I"$ROOT/applications/main/u2f/scenes" \
     "$HERE/test_u2f_passkey_delete.c" \
+    "$ROOT/lib/datetime/datetime.c" \
     -o "$OUT"
 
 "$OUT"
