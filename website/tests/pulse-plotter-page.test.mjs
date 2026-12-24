@@ -896,8 +896,32 @@ test("/pulse-plotter/ exposes all 8 modulations, adapts field labels/hints, and 
   }
 });
 
-test("/pulse-plotter/ populates collapsible Timing Diagnostics & RfRaw panel on .sub and .ir load, signal switch, copy, and clear", async () => {
+test("/pulse-plotter/ defers Timing Diagnostics & RfRaw until opened, updates when open, caches per signal, and clears cleanly", async () => {
   const { dom, window, $, nav } = await openPlotterPage();
+  const origFloat64From = Float64Array.from;
+  let float64FromCalls = 0;
+  Float64Array.from = (...args) => {
+    float64FromCalls += 1;
+    return origFloat64From.apply(Float64Array, args);
+  };
+
+  const setDiagnosticsOpen = async (panel, open) => {
+    panel.open = open;
+    await new Promise((r) => setTimeout(r, 0));
+  };
+
+  const assertDiagnosticsEmpty = () => {
+    assert.equal($("diagnostics-dc-bias-badge").textContent, "");
+    assert.equal($("diagnostics-summary-meta").textContent, "");
+    assert.equal($("diagnostics-dc-bias").textContent, "—");
+    assert.equal($("diagnostics-modulation-summary").textContent, "—");
+    assert.equal($("diagnostics-histogram-body").children.length, 0);
+    assert.equal($("diagnostics-rfraw-aab1").querySelector("code").textContent, "—");
+    assert.equal($("diagnostics-rfraw-aab0").querySelector("code").textContent, "—");
+    assert.equal($("copy-rfraw-aab1-btn").disabled, true);
+    assert.equal($("copy-rfraw-aab0-btn").disabled, true);
+  };
+
   try {
     const diagPanel = $("diagnostics-panel");
     const diagToggle = $("diagnostics-toggle");
@@ -918,7 +942,14 @@ test("/pulse-plotter/ populates collapsible Timing Diagnostics & RfRaw panel on 
       { text: "Max (µs)", scope: "col" },
     ]);
 
-    // Load .sub capture
+    // Opening diagnostics before loading a capture is a safe no-op
+    float64FromCalls = 0;
+    await setDiagnosticsOpen(diagPanel, true);
+    assert.equal(float64FromCalls, 0);
+    assertDiagnosticsEmpty();
+    await setDiagnosticsOpen(diagPanel, false);
+
+    // Load .sub capture while panel is closed -> diagnostics remain empty (not computed eagerly)
     const fileInput = $("plotter-file-input");
     Object.defineProperty(fileInput, "files", {
       value: [makeFakeFile("garage.sub", SAMPLE_SUB)],
@@ -926,6 +957,12 @@ test("/pulse-plotter/ populates collapsible Timing Diagnostics & RfRaw panel on 
     });
     fileInput.dispatchEvent(new window.Event("change"));
     await new Promise((r) => setTimeout(r, 20));
+    assertDiagnosticsEmpty();
+
+    // Open diagnostics panel -> computes once (4 clusterTimingBins sorts, reusing detected settings)
+    float64FromCalls = 0;
+    await setDiagnosticsOpen(diagPanel, true);
+    assert.equal(float64FromCalls, 4);
 
     // DC bias badge, modulation breakdown, histogram rows, and RfRaw payloads populate
     assert.equal($("diagnostics-dc-bias-badge").textContent, "DC bias 0.0% (balanced)");
@@ -960,18 +997,31 @@ test("/pulse-plotter/ populates collapsible Timing Diagnostics & RfRaw panel on 
     assert.equal(nav.clipboard.lastWritten, expectedAab0);
     assert.equal($("copy-rfraw-aab0-status").textContent, "Copied");
 
-    // Load multi-signal .ir capture and switch signals -> diagnostics update cleanly
+    // Closing and re-opening on the same signal reuses the cached analysis (0 sorts)
+    await setDiagnosticsOpen(diagPanel, false);
+    float64FromCalls = 0;
+    await setDiagnosticsOpen(diagPanel, true);
+    assert.equal(float64FromCalls, 0);
+    assert.equal($("diagnostics-rfraw-aab1").querySelector("code").textContent, expectedAab1);
+
+    // Close panel, then load multi-signal .ir capture -> stale .sub diagnostics clear while closed
+    await setDiagnosticsOpen(diagPanel, false);
     const dropEvent = new window.Event("drop", { bubbles: true, cancelable: true });
     dropEvent.dataTransfer = { files: [makeFakeFile("tv.ir", SAMPLE_IR)] };
     $("plotter-dropzone").dispatchEvent(dropEvent);
     await new Promise((r) => setTimeout(r, 20));
+    assertDiagnosticsEmpty();
 
+    // Open panel -> computes Power signal diagnostics
+    float64FromCalls = 0;
+    await setDiagnosticsOpen(diagPanel, true);
+    assert.equal(float64FromCalls, 4);
     assert.match($("diagnostics-modulation-summary").textContent, /PPM/);
     const irPowerAab1 = $("diagnostics-rfraw-aab1").querySelector("code").textContent;
     assert.match(irPowerAab1, /^AA B1 04 0230 069A 1194 2328 /);
     assert.equal($("copy-rfraw-aab1-status").textContent, "");
 
-    // Switch to Vol_Up signal
+    // Switch to Vol_Up signal while panel is open -> diagnostics update immediately
     $("waveform-signal-select").value = "1";
     $("waveform-signal-select").dispatchEvent(new window.Event("change"));
     assert.match($("diagnostics-modulation-summary").textContent, /OOK\/PWM/);
@@ -979,19 +1029,30 @@ test("/pulse-plotter/ populates collapsible Timing Diagnostics & RfRaw panel on 
     assert.notEqual(irVolAab1, irPowerAab1);
     assert.match(irVolAab1, /^AA B1 02 0190 04B0 /);
 
-    // Open diagnostics panel, then Clear -> resets and collapses panel
-    diagPanel.open = true;
+    // Close panel, switch back to Power -> stale Vol_Up diagnostics clear while closed
+    await setDiagnosticsOpen(diagPanel, false);
+    $("waveform-signal-select").value = "0";
+    $("waveform-signal-select").dispatchEvent(new window.Event("change"));
+    assertDiagnosticsEmpty();
+
+    // Re-open panel on Power -> reuses cached Power analysis (0 sorts)
+    float64FromCalls = 0;
+    await setDiagnosticsOpen(diagPanel, true);
+    assert.equal(float64FromCalls, 0);
+    assert.match($("diagnostics-modulation-summary").textContent, /PPM/);
+    assert.equal($("diagnostics-rfraw-aab1").querySelector("code").textContent, irPowerAab1);
+
+    // Clear -> resets and collapses panel, and re-opening after Clear remains a safe no-op
     $("plotter-clear-btn").click();
     assert.equal(diagPanel.open, false);
-    assert.equal($("diagnostics-dc-bias-badge").textContent, "");
-    assert.equal($("diagnostics-dc-bias").textContent, "—");
-    assert.equal($("diagnostics-modulation-summary").textContent, "—");
-    assert.equal($("diagnostics-histogram-body").children.length, 0);
-    assert.equal($("diagnostics-rfraw-aab1").querySelector("code").textContent, "—");
-    assert.equal($("diagnostics-rfraw-aab0").querySelector("code").textContent, "—");
-    assert.equal($("copy-rfraw-aab1-btn").disabled, true);
-    assert.equal($("copy-rfraw-aab0-btn").disabled, true);
+    assertDiagnosticsEmpty();
+
+    float64FromCalls = 0;
+    await setDiagnosticsOpen(diagPanel, true);
+    assert.equal(float64FromCalls, 0);
+    assertDiagnosticsEmpty();
   } finally {
+    Float64Array.from = origFloat64From;
     dom.window.close();
   }
 });
