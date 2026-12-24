@@ -17,6 +17,7 @@ import { createConfirmModal } from "./flipper/confirm-modal.js";
 import { announcePolite } from "./a11y-announce.js";
 import { parseMfkey32Log, validateManualNonces, mergeUserDictionary } from "./flipper/mfkey32.js";
 import { hasNulByte } from "./flipper/binary-check.js";
+import { downloadBlob as defaultDownloadBlob } from "./download.js";
 
 export const MFKEY32_LOG_PATH = "/ext/nfc/.mfkey32.log";
 export const USER_DICT_DIR_ROOT = "/ext/nfc";
@@ -53,21 +54,6 @@ const MANUAL_FIELD_ERROR_IDS = {
 
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
-
-function defaultDownloadBlob(blob, filename) {
-  if (typeof URL === "undefined" || typeof URL.createObjectURL !== "function") return;
-  const url = URL.createObjectURL(blob);
-  try {
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = filename;
-    document.body.append(a);
-    a.click();
-    a.remove();
-  } finally {
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
-}
 
 const BINARY_FILE_ERROR =
   "Binary file detected (contains NUL bytes). Only text .mfkey32.log files are supported.";

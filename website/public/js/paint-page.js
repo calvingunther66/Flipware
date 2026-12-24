@@ -43,6 +43,7 @@ import {
   setHiddenWithFocus,
 } from "./flipper/focus.js";
 import { announcePolite } from "./a11y-announce.js";
+import { downloadUrl, downloadBlob as defaultDownloadBlob } from "./download.js";
 
 const MIN_ZOOM = 1;
 const MAX_ZOOM = 8;
@@ -179,25 +180,6 @@ function exportTimestamp() {
   return new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
 }
 
-function defaultDownloadDataUrl(doc, dataUrl, filename) {
-  const a = doc.createElement("a");
-  a.href = dataUrl;
-  a.download = filename;
-  doc.body.append(a);
-  a.click();
-  a.remove();
-}
-
-function defaultDownloadBlob(doc, blob, filename) {
-  if (typeof URL === "undefined" || typeof URL.createObjectURL !== "function") return;
-  const url = URL.createObjectURL(blob);
-  try {
-    defaultDownloadDataUrl(doc, url, filename);
-  } finally {
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }
-}
-
 // Decode an uploaded File into a 128x64 RGBA Uint8ClampedArray by scaling it
 // onto an offscreen canvas (fit/contain on white background).
 async function defaultLoadImageToRgba(file, doc) {
@@ -243,8 +225,9 @@ export function initPaintPage(root = document, opts = {}) {
   const transportClass = opts.transportClass || WebSerialTransport;
   const sessionClass = opts.sessionClass || RpcSession;
   const downloadDataUrl =
-    opts.downloadDataUrl || ((dataUrl, name) => defaultDownloadDataUrl(doc, dataUrl, name));
-  const downloadBlob = opts.downloadBlob || ((blob, name) => defaultDownloadBlob(doc, blob, name));
+    opts.downloadDataUrl || ((dataUrl, name) => downloadUrl(dataUrl, name, { doc }));
+  const downloadBlob =
+    opts.downloadBlob || ((blob, name) => defaultDownloadBlob(blob, name, { doc }));
   const loadImageToRgba = opts.loadImageToRgba || ((file) => defaultLoadImageToRgba(file, doc));
   const throttleMs = opts.throttleMs ?? 40;
   const cursorAnnounceDebounceMs =
