@@ -27,6 +27,7 @@ tag with no section of its own fails the release job.
 ## Unreleased
 
 ### Fixed
+- GUI / Core Apps: `scene_manager_stop()` now clears `scene_id_stack` so repeated calls are idempotent, and closing GPIO, LF-RFID, Sub-GHz, Infrared, iButton, or NFC via CLI (`loader close`) or RPC now cleanly runs active scene teardown—including disabling the GPIO USB-UART bridge and freeing its state—without double `on_exit` calls on normal Back-button exit (ported from Unleashed `unlshd-098` PR #1290)
 - NFC / PPK: fixed a double-free and memory leak in `ppk_parse` when parsing dual-ticket SevPPK, SZPPK, and SKPPK cards
 - 125 kHz RFID: bounded the raw file header `max_buffer_size` allocation to 16 KiB (and rejected zero-sized headers) in `lfrfid_raw_file_read_header` and `lfrfid_raw_file_write_header`, preventing crashes when emulating or analyzing crafted `.ask.raw` / `.psk.raw` files
 - NFC: added null and bounds guards to the Opal, Myki, ITSO, SmartRider, and SLIX NDEF supported-card parsers so incomplete DESFire reads, unnamed SmartRider concession tokens, and empty or truncated SLIX tags fail safely or display `"Unknown"` instead of crashing (ported from Official Firmware #4547 / #4548 and Unleashed `unlshd-098`)
