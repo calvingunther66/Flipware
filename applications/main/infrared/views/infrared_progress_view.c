@@ -38,13 +38,14 @@ static void infrared_progress_view_draw_callback(Canvas* canvas, void* _model) {
     elements_multiline_text_aligned(
         canvas,
         x + 32,
-        y + 9,
+        y + (model->is_paused ? 8 : 9),
         AlignCenter,
         AlignCenter,
         model->is_paused ? "Paused" : "Sending...");
 
     float progress_value = (float)model->progress / model->progress_total;
-    elements_progress_bar(canvas, x + 4, y + 19, width - 7, progress_value);
+    elements_progress_bar(
+        canvas, x + 4, y + (model->is_paused ? 15 : 19), width - 7, progress_value);
 
     char progress_string[16] = {0};
     if(model->is_paused) {
@@ -59,24 +60,32 @@ static void infrared_progress_view_draw_callback(Canvas* canvas, void* _model) {
         snprintf(progress_string, sizeof(progress_string), "%d%%", percent_value);
     }
     elements_multiline_text_aligned(
-        canvas, x + 33, y + 37, AlignCenter, AlignCenter, progress_string);
+        canvas,
+        x + 33,
+        y + (model->is_paused ? 30 : 37),
+        AlignCenter,
+        AlignCenter,
+        progress_string);
 
     uint8_t buttons_x = x + (model->is_paused ? 10 : 14);
-    uint8_t buttons_y = y + (model->is_paused ? 42 : 50);
+    uint8_t buttons_y = y + (model->is_paused ? 36 : 50);
 
     canvas_draw_icon(canvas, buttons_x + 0, buttons_y + 0, &I_Pin_back_arrow_10x8);
-    canvas_draw_str(canvas, buttons_x + 14, buttons_y + 8, model->is_paused ? "resume" : "stop");
+    canvas_draw_str(canvas, buttons_x + 14, buttons_y + (model->is_paused ? 7 : 8), "stop");
 
     canvas_draw_icon(canvas, buttons_x + 1, buttons_y + 10, &I_Ok_btn_9x9);
-    canvas_draw_str(canvas, buttons_x + 14, buttons_y + 17, model->is_paused ? "send 1" : "pause");
+    canvas_draw_str(canvas, buttons_x + 14, buttons_y + 17, model->is_paused ? "resume" : "pause");
 
     if(model->is_paused) {
-        canvas_draw_icon(canvas, buttons_x + 2, buttons_y + 21, &I_ButtonLeftSmall_3x5);
-        canvas_draw_icon(canvas, buttons_x + 7, buttons_y + 21, &I_ButtonRightSmall_3x5);
-        canvas_draw_str(canvas, buttons_x + 14, buttons_y + 26, "select");
+        canvas_draw_icon(canvas, buttons_x + 4, buttons_y + 21, &I_SmallArrowUp_3x5);
+        canvas_draw_str(canvas, buttons_x + 14, buttons_y + 26, "send 1");
 
-        canvas_draw_icon(canvas, buttons_x + 2, buttons_y + 30, &I_SmallArrowDown_3x5);
-        canvas_draw_str(canvas, buttons_x + 14, buttons_y + 35, "save");
+        canvas_draw_icon(canvas, buttons_x + 2, buttons_y + 29, &I_ButtonLeftSmall_3x5);
+        canvas_draw_icon(canvas, buttons_x + 7, buttons_y + 29, &I_ButtonRightSmall_3x5);
+        canvas_draw_str(canvas, buttons_x + 14, buttons_y + 34, "select");
+
+        canvas_draw_icon(canvas, buttons_x + 4, buttons_y + 37, &I_SmallArrowDown_3x5);
+        canvas_draw_str(canvas, buttons_x + 14, buttons_y + 42, "save");
     }
 }
 
@@ -128,13 +137,15 @@ bool infrared_progress_view_input_callback(InputEvent* event, void* context) {
                 else if(event->key == InputKeyRight)
                     instance->input_callback(
                         instance->context, InfraredProgressViewInputNextSignal);
-                else if(event->key == InputKeyOk)
+                else if(event->key == InputKeyUp)
                     instance->input_callback(
                         instance->context, InfraredProgressViewInputSendSingle);
+                else if(event->key == InputKeyOk)
+                    instance->input_callback(instance->context, InfraredProgressViewInputResume);
                 else if(event->key == InputKeyDown)
                     instance->input_callback(instance->context, InfraredProgressViewInputSave);
                 else if(event->key == InputKeyBack)
-                    instance->input_callback(instance->context, InfraredProgressViewInputResume);
+                    instance->input_callback(instance->context, InfraredProgressViewInputStop);
             } else {
                 if(event->key == InputKeyOk)
                     instance->input_callback(instance->context, InfraredProgressViewInputPause);

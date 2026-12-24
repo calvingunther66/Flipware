@@ -110,14 +110,14 @@ class OpenOCDProgrammer(Programmer):
         ob_words = int(ob_length / 4)
 
         # Read Option Bytes
-        ob_read = bytes()
+        ob_read = b""
         for i in range(ob_words):
             addr = stm32.OPTION_BYTE_BASE + i * 4
             value = self.openocd.read_32(addr)
             ob_read += value.to_bytes(4, "little")
 
         # Compare Option Bytes with reference by mask
-        ob_compare = bytes()
+        ob_compare = b""
         for i in range(ob_length):
             ob_compare += bytes([ob_read[i] & ob_compare_mask[i]])
 

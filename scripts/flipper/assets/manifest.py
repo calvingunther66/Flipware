@@ -16,7 +16,7 @@ def _load_hash_cache(cache_path, logger):
     if not cache_path:
         return {}
     try:
-        with open(cache_path, "r", encoding="utf-8") as fd:
+        with open(cache_path, encoding="utf-8") as fd:
             data = json.load(fd)
     except FileNotFoundError:
         return {}
@@ -189,7 +189,7 @@ class Manifest:
         self.logger = logging.getLogger(self.__class__.__name__)
 
     def load(self, filename):
-        with open(filename, "r") as manifest:
+        with open(filename) as manifest:
             for line in manifest.readlines():
                 line = line.strip()
                 if len(line) == 0:

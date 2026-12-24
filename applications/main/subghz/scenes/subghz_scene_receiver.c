@@ -365,6 +365,10 @@ void subghz_scene_receiver_on_enter(void* context) {
     //to use a universal decoder, we are looking for a link to it
     furi_check(
         subghz_txrx_load_decoder_by_name_protocol(subghz->txrx, SUBGHZ_PROTOCOL_BIN_RAW_NAME));
+    if((subghz->filter & SubGhzProtocolFlag_BinRAW) == 0) {
+        subghz_protocol_decoder_bin_raw_free_buffers(
+            (SubGhzProtocolDecoderBinRAW*)subghz_txrx_get_decoder(subghz->txrx));
+    }
 
     subghz_scene_receiver_update_statusbar(subghz);
 

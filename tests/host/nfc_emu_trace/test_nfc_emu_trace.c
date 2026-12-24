@@ -21,6 +21,9 @@ struct Storage {
     uint8_t written[16384];
     size_t written_len;
     size_t open_count;
+    size_t write_count;
+    size_t fail_on_write;
+    size_t fail_short_len;
 };
 
 struct File {
@@ -52,6 +55,7 @@ bool storage_file_open(
     (void)open_mode;
     snprintf(file->storage->last_path, sizeof(file->storage->last_path), "%s", path);
     file->storage->written_len = 0;
+    file->storage->write_count = 0;
     file->storage->open_count++;
     file->open = true;
     return true;
@@ -59,6 +63,20 @@ bool storage_file_open(
 
 size_t storage_file_write(File* file, const void* buff, size_t bytes_to_write) {
     assert(file->open);
+    file->storage->write_count++;
+    if(file->storage->fail_on_write > 0 &&
+       file->storage->write_count == file->storage->fail_on_write) {
+        size_t partial = file->storage->fail_short_len;
+        if(partial >= bytes_to_write) {
+            partial = bytes_to_write > 0 ? bytes_to_write - 1U : 0U;
+        }
+        if(partial > 0) {
+            assert(file->storage->written_len + partial <= sizeof(file->storage->written));
+            memcpy(file->storage->written + file->storage->written_len, buff, partial);
+            file->storage->written_len += partial;
+        }
+        return partial;
+    }
     assert(file->storage->written_len + bytes_to_write <= sizeof(file->storage->written));
     memcpy(file->storage->written + file->storage->written_len, buff, bytes_to_write);
     file->storage->written_len += bytes_to_write;
@@ -393,11 +411,134 @@ static void test_max_frame_258_and_259_reject(void) {
     nfc_trace_free(trace);
 }
 
+static void test_buffered_full_trace_write_count(void) {
+    NfcTrace* trace = nfc_trace_alloc();
+    assert(trace != NULL);
+
+    // Each 4-byte frame without parity uses 8 (header) + 4 (data) = 12 bytes in NfcTrace.
+    // 8192 / 12 = 682 records fill the 8192-byte ring buffer.
+    // Each encoded PM3 record is 8 (header) + 4 (data) + 1 (parity) = 13 bytes -> 8866 bytes total.
+    const size_t expected_fit = NFC_TRACE_BUFFER_SIZE / 12U;
+    uint8_t frame[4];
+    for(size_t i = 0; i < expected_fit; i++) {
+        frame[0] = (uint8_t)(i & 0xFFU);
+        frame[1] = (uint8_t)((i >> 8) & 0xFFU);
+        frame[2] = (uint8_t)((i * 3U) & 0xFFU);
+        frame[3] = (uint8_t)(~i & 0xFFU);
+        nfc_trace_append(trace, (uint32_t)(i * 100U), (i & 1U) != 0, frame, NULL, 32);
+    }
+    assert(nfc_trace_count(trace) == expected_fit);
+
+    Storage storage = {0};
+    assert(nfc_trace_export_save(trace, &storage, "FullTrace"));
+    assert(storage.written_len == expected_fit * 13U);
+    assert(storage.write_count <= 20U);
+    assert(storage.write_count == (storage.written_len + 511U) / 512U);
+
+    Pm3ParsedRecord* recs = calloc(expected_fit, sizeof(Pm3ParsedRecord));
+    assert(recs != NULL);
+    size_t n = pm3_parse_trace(storage.written, storage.written_len, recs, expected_fit);
+    assert(n == expected_fit);
+
+    for(size_t i = 0; i < expected_fit; i++) {
+        assert(recs[i].timestamp == (uint32_t)(i * 100U));
+        assert(recs[i].duration == 32U * 128U);
+        assert(recs[i].is_response == ((i & 1U) != 0));
+        assert(recs[i].data_len == 4U);
+        assert(recs[i].frame[0] == (uint8_t)(i & 0xFFU));
+        assert(recs[i].frame[1] == (uint8_t)((i >> 8) & 0xFFU));
+        assert(recs[i].frame[2] == (uint8_t)((i * 3U) & 0xFFU));
+        assert(recs[i].frame[3] == (uint8_t)(~i & 0xFFU));
+        for(size_t b = 0; b < 4U; b++) {
+            assert(pm3_get_parity_bit(&recs[i], b) == expected_odd_parity(recs[i].frame[b]));
+        }
+    }
+
+    free(recs);
+    nfc_trace_free(trace);
+}
+
+static void test_buffered_exact_chunk_boundary(void) {
+    NfcTrace* trace = nfc_trace_alloc();
+    assert(trace != NULL);
+
+    // Each 7-byte frame encodes to 8 (header) + 7 (data) + 1 (parity) = 16 bytes.
+    // 32 records = 512 bytes exact, so export should flush once with no trailing write.
+    uint8_t frame[7];
+    for(size_t i = 0; i < 32U; i++) {
+        memset(frame, (int)(i + 1U), sizeof(frame));
+        nfc_trace_append(trace, (uint32_t)(i * 50U), (i & 1U) != 0, frame, NULL, 56);
+    }
+
+    Storage storage = {0};
+    assert(nfc_trace_export_save(trace, &storage, "Exact512"));
+    assert(storage.written_len == 512U);
+    assert(storage.write_count == 1U);
+
+    Pm3ParsedRecord recs[32];
+    size_t n = pm3_parse_trace(storage.written, storage.written_len, recs, 32U);
+    assert(n == 32U);
+    for(size_t i = 0; i < 32U; i++) {
+        assert(recs[i].timestamp == (uint32_t)(i * 50U));
+        assert(recs[i].data_len == 7U);
+        assert(recs[i].frame[0] == (uint8_t)(i + 1U));
+    }
+
+    nfc_trace_free(trace);
+}
+
+static void test_buffered_write_failures(void) {
+    NfcTrace* trace = nfc_trace_alloc();
+    assert(trace != NULL);
+
+    const uint8_t frame[4] = {0x50, 0x00, 0x57, 0xCD};
+
+    // 1. Mid-stream flush failure: 100 records * 13 bytes = 1300 bytes (would be 3 writes).
+    // Fail on the 2nd 512-byte flush and verify export stops immediately and returns false.
+    for(uint32_t i = 0; i < 100U; i++) {
+        nfc_trace_append(trace, i * 10U, false, frame, NULL, 32);
+    }
+    Storage storage = {
+        .fail_on_write = 2,
+        .fail_short_len = 100,
+    };
+    assert(!nfc_trace_export_save(trace, &storage, "MidFail"));
+    assert(storage.write_count == 2U);
+    assert(nfc_trace_count(trace) == 0);
+
+    // 2. Final flush failure (single partial chunk): 5 records * 13 bytes = 65 bytes.
+    for(uint32_t i = 0; i < 5U; i++) {
+        nfc_trace_append(trace, i * 10U, true, frame, NULL, 32);
+    }
+    Storage tail_only_storage = {
+        .fail_on_write = 1,
+        .fail_short_len = 10,
+    };
+    assert(!nfc_trace_export_save(trace, &tail_only_storage, "TailOnlyFail"));
+    assert(tail_only_storage.write_count == 1U);
+
+    // 3. Final flush failure after a successful full chunk: 50 records * 13 bytes = 650 bytes.
+    for(uint32_t i = 0; i < 50U; i++) {
+        nfc_trace_append(trace, i * 10U, false, frame, NULL, 32);
+    }
+    Storage final_chunk_storage = {
+        .fail_on_write = 2,
+        .fail_short_len = 0,
+    };
+    assert(!nfc_trace_export_save(trace, &final_chunk_storage, "FinalFail"));
+    assert(final_chunk_storage.write_count == 2U);
+
+    nfc_trace_free(trace);
+}
+
 int main(void) {
     test_pm3_export_unanswered_and_parity();
     test_capture_callback_cyccnt();
     test_ring_buffer_wrap_eviction();
     test_max_frame_258_and_259_reject();
+    test_buffered_full_trace_write_count();
+    test_buffered_exact_chunk_boundary();
+    test_buffered_write_failures();
     printf("nfc_emu_trace: all tests passed\n");
     return 0;
 }

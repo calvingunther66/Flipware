@@ -85,6 +85,7 @@
         </div>
         <div class="vgm-controls">
           <button type="button" class="btn btn-sm primary" id="btn-connect">Connect</button>
+          <button type="button" class="btn btn-sm primary" id="btn-switch-port" hidden>Switch port</button>
           <button type="button" class="btn btn-sm" id="btn-refresh" disabled>Refresh</button>
           <button type="button" class="btn btn-sm" id="btn-capture-keys" aria-pressed="false" disabled>Capture keys</button>
           <div class="vgm-scale-group" role="group" aria-label="Display scale">
@@ -103,6 +104,10 @@
             <canvas id="vgm-canvas" width="320" height="240" tabindex="0" role="application" aria-label="Flipware VGM Desktop Screen" aria-describedby="input-hint"></canvas>
             <div id="vgm-overlay" class="vgm-overlay">
               <p id="vgm-overlay-text">Connect your Video Game Module over USB-C and pick the VGM Display port.</p>
+              <div id="vgm-overlay-actions" class="vgm-overlay-actions" hidden>
+                <button type="button" class="btn btn-sm primary" id="btn-overlay-switch-port">Switch port</button>
+                <a id="vgm-overlay-firmware-link" class="vgm-overlay-link" href="/docs/install/#install-video-game-module-firmware">Check VGM firmware guide</a>
+              </div>
             </div>
           </div>
         </div>
@@ -120,7 +125,7 @@
           <dl class="vgm-meta">
             <div class="vgm-meta-row">
               <dt>Display</dt>
-              <dd id="vgm-meta-resolution">320×240 (awaiting HELLO)</dd>
+              <dd id="vgm-meta-resolution">Waiting for device</dd>
             </div>
             <div class="vgm-meta-row">
               <dt>Link</dt>
@@ -128,7 +133,7 @@
             </div>
             <div class="vgm-meta-row">
               <dt>Stream</dt>
-              <dd id="vgm-meta-stream">Row-diffed RLE (idle)</dd>
+              <dd id="vgm-meta-stream">Idle</dd>
             </div>
             <div class="vgm-meta-row">
               <dt>Input</dt>
@@ -146,7 +151,7 @@
             <a id="vgm-download-uf2" class="btn btn-sm" href="/releases/" data-cta="vgm_download_uf2">Download VGM .uf2</a>
             <a id="vgm-update-guide" class="small" href="/docs/install/#install-video-game-module-firmware">How to update VGM firmware</a>
           </div>
-          <p id="vgm-uf2-status" class="note small" role="status" aria-live="polite" hidden></p>
+          <p id="vgm-uf2-status" class="note small" hidden></p>
         </div>
       </div>
     </section>

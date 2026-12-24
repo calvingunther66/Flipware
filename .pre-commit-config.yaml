@@ -22,7 +22,7 @@ repos:
         args:
           - --target-version=py311
           - --select=UP006,UP007,UP008,UP024,UP035,UP045,DTZ003,DTZ004,W605,F401,F841
-        files: ^(scripts|site_scons|\.github/workflow_data)/.*\.py$
+        files: ^((scripts|site_scons|\.github/workflow_data|tests/host|website/demo)/.*\.py|fbt_options\.py)$
         exclude: ^scripts/debug/(PyCortexMDebug|FreeRTOS)/
 
   - repo: https://github.com/rhysd/actionlint
@@ -47,7 +47,8 @@ repos:
         entry: ./fbt lint
         language: system
         pass_filenames: false
-        files: ^(applications|furi|targets|lib/(bit_lib|datetime|digital_signal|drivers|flipper_format|ibutton|ieee754_parse_wrap|infrared|lfrfid|momentum|music_worker|nfc|one_wire|print|pulse_reader|signal_reader|subghz|toolbox|u8g2|update_util))/.*\.(c|cpp|cxx|h|hpp)$
+        # Match LINT_SOURCES in firmware.scons (and furi/targets/lib SConscripts).
+        files: ^(applications|applications_user|furi|targets|tests/host|lib/(bit_lib|datetime|digital_signal|drivers|flipper_format|ibutton|ieee754_parse_wrap|infrared|lfrfid|momentum|music_worker|nfc|one_wire|print|pulse_reader|signal_reader|subghz|toolbox|u8g2|update_util))/.*\.(c|cpp|cxx|h|hpp)$
         exclude: ^(applications/external/|applications/system/js_app/packages/|.*/lib/)
 
       - id: fbt-lint-img
@@ -96,3 +97,18 @@ repos:
         # Align exclusions with website/biome.json so generated docs and vendored assets do not trigger Biome.
         files: ^website/
         exclude: ^website/(public/(docs|vendor)/|(.*/)?node_modules/|(demo/)?package-lock\.json$|.*\.(html|md)$)
+
+      - id: website-docs-freshness
+        name: Check generated website docs freshness
+        entry: >-
+          sh -c 'if ! command -v npm >/dev/null 2>&1; then
+          echo "Missing npm on PATH. Install Node.js (npm) to verify generated docs." >&2;
+          exit 1; fi;
+          npm --prefix website run build:docs &&
+          if ! git diff --quiet -- website/public/docs || [ -n "$(git ls-files --others --exclude-standard -- website/public/docs)" ]; then
+          echo "Generated docs in website/public/docs/ are out of date. Run: npm --prefix website run build:docs and stage the updated files." >&2;
+          git status --short -- website/public/docs >&2;
+          exit 1; fi'
+        language: system
+        pass_filenames: false
+        files: ^(documentation/|website/scripts/build-docs\.mjs$|website/public/js/markdown\.js$|website/public/faq/index\.html$|website/public/docs/)

@@ -40,7 +40,7 @@ class Copro:
             raise Exception(f'"{self.mcu_copro}" doesn\'t exists')
         try:
             cube_manifest_file = os.path.join(self.cube_dir, "VERSION")
-            with open(cube_manifest_file, "r") as cube_manifest:
+            with open(cube_manifest_file) as cube_manifest:
                 cube_version = cube_manifest.read().strip()
         except OSError:
             raise Exception(f"Failed to read version from {cube_manifest_file}")

@@ -273,7 +273,7 @@ def f_frame(width, back=False):
     if width <= 1:
         fill(img, (6, 0, 7, 14), BLACK)
         return img
-    squeezed = full.resize((width, 14), Image.NEAREST)
+    squeezed = full.resize((width, 14), Image.Resampling.NEAREST)
     img.paste(squeezed, (7 - width // 2 - (width % 2), 0))
     return img
 
@@ -357,7 +357,9 @@ def make_readme_logo():
     w = big_width("FLIPWARE", 2)
     img = Image.new("1", (w + 8, 22), WHITE)
     draw_big(img, "FLIPWARE", 4, 4)
-    big = img.resize((img.width * 6, img.height * 6), Image.NEAREST).convert("RGBA")
+    big = img.resize((img.width * 6, img.height * 6), Image.Resampling.NEAREST).convert(
+        "RGBA"
+    )
     px = big.load()
     for name, ink in (
         ("flipware_logo_light.png", (0, 0, 0, 255)),

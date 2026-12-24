@@ -6,8 +6,9 @@
 
 #define TAG "SubGhzSetting"
 
-#define FREQUENCY_FLAG_DEFAULT (1 << 31)
-#define FREQUENCY_MASK         (0xFFFFFFFF ^ FREQUENCY_FLAG_DEFAULT)
+#define FREQUENCY_FLAG_DEFAULT                     (1 << 31)
+#define FREQUENCY_MASK                             (0xFFFFFFFF ^ FREQUENCY_FLAG_DEFAULT)
+#define SUBGHZ_SETTING_CUSTOM_PRESET_MAX_DATA_SIZE 512U
 
 /* Default */
 static const uint32_t subghz_frequency_list[] = {
@@ -125,7 +126,10 @@ static void subghz_setting_preset_reset(SubGhzSetting* instance) {
     for
         M_EACH(item, instance->preset->data, SubGhzSettingCustomPresetItemArray_t) {
             furi_string_free(item->custom_preset_name);
+            item->custom_preset_name = NULL;
             free(item->custom_preset_data);
+            item->custom_preset_data = NULL;
+            item->custom_preset_data_size = 0;
         }
     SubGhzSettingCustomPresetItemArray_reset(instance->preset->data);
 }
@@ -289,9 +293,13 @@ void subghz_setting_load(SubGhzSetting* instance, const char* file_path) {
             }
             furi_string_reset(temp_str);
             while(flipper_format_read_string(fff_data_file, "Custom_preset_name", temp_str)) {
-                FURI_LOG_I(TAG, "Custom preset loaded %s", furi_string_get_cstr(temp_str));
-                subghz_setting_load_custom_preset(
-                    instance, furi_string_get_cstr(temp_str), fff_data_file);
+                if(subghz_setting_load_custom_preset(
+                       instance, furi_string_get_cstr(temp_str), fff_data_file)) {
+                    FURI_LOG_I(TAG, "Custom preset loaded %s", furi_string_get_cstr(temp_str));
+                } else {
+                    FURI_LOG_E(
+                        TAG, "Custom preset load failed %s", furi_string_get_cstr(temp_str));
+                }
             }
 
         } while(false);
@@ -367,31 +375,36 @@ bool subghz_setting_load_custom_preset(
     FlipperFormat* fff_data_file) {
     furi_check(instance);
     furi_check(preset_name);
-    uint32_t temp_data32;
+    uint32_t temp_data32 = 0;
+    if(!flipper_format_get_value_count(fff_data_file, "Custom_preset_data", &temp_data32)) {
+        return false;
+    }
+    if(!temp_data32 || (temp_data32 % 2) ||
+       (temp_data32 > SUBGHZ_SETTING_CUSTOM_PRESET_MAX_DATA_SIZE)) {
+        FURI_LOG_E(TAG, "Integrity error Custom_preset_data");
+        return false;
+    }
+
+    size_t data_size = sizeof(uint8_t) * temp_data32;
+    uint8_t* data = malloc(data_size);
+    if(!data) {
+        FURI_LOG_E(TAG, "Out of memory Custom_preset_data");
+        return false;
+    }
+
+    if(!flipper_format_read_hex(fff_data_file, "Custom_preset_data", data, data_size)) {
+        FURI_LOG_E(TAG, "Missing Custom_preset_data");
+        free(data);
+        return false;
+    }
+
     SubGhzSettingCustomPresetItem* item =
         SubGhzSettingCustomPresetItemArray_push_raw(instance->preset->data);
     item->custom_preset_name = furi_string_alloc();
     furi_string_set(item->custom_preset_name, preset_name);
-    do {
-        if(!flipper_format_get_value_count(fff_data_file, "Custom_preset_data", &temp_data32))
-            break;
-        if(!temp_data32 || (temp_data32 % 2)) {
-            FURI_LOG_E(TAG, "Integrity error Custom_preset_data");
-            break;
-        }
-        item->custom_preset_data_size = sizeof(uint8_t) * temp_data32;
-        item->custom_preset_data = malloc(item->custom_preset_data_size);
-        if(!flipper_format_read_hex(
-               fff_data_file,
-               "Custom_preset_data",
-               item->custom_preset_data,
-               item->custom_preset_data_size)) {
-            FURI_LOG_E(TAG, "Missing Custom_preset_data");
-            break;
-        }
-        return true;
-    } while(true);
-    return false;
+    item->custom_preset_data = data;
+    item->custom_preset_data_size = data_size;
+    return true;
 }
 
 bool subghz_setting_delete_custom_preset(SubGhzSetting* instance, const char* preset_name) {
@@ -403,7 +416,10 @@ bool subghz_setting_delete_custom_preset(SubGhzSetting* instance, const char* pr
         SubGhzSettingCustomPresetItem* item = SubGhzSettingCustomPresetItemArray_ref(it);
         if(strcmp(furi_string_get_cstr(item->custom_preset_name), preset_name) == 0) {
             furi_string_free(item->custom_preset_name);
+            item->custom_preset_name = NULL;
             free(item->custom_preset_data);
+            item->custom_preset_data = NULL;
+            item->custom_preset_data_size = 0;
             SubGhzSettingCustomPresetItemArray_remove(instance->preset->data, it);
             return true;
         }

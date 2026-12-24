@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
 
-import time
-
 from flipper.app import App
-from flipper.storage import FlipperStorage
-from flipper.utils.cdc import resolve_port
+from flipper.utils.cli import connect_flipper
 
 
 class Main(App):
@@ -29,36 +26,10 @@ class Main(App):
         )
         self.parser_reboot2dfu.set_defaults(func=self.reboot2dfu)
 
-    def _get_flipper(self, retry_count: int | None = 1):
-        port = None
-        for i in range(retry_count):
-            time.sleep(1)
-            self.logger.info(
-                f"Attempting to find flipper (Attempt {i + 1}/{retry_count})."
-            )
-
-            if port := resolve_port(self.logger, self.args.port):
-                self.logger.info(f"Found flipper at {port}")
-                break
-
-        if not port:
-            self.logger.info(f"Failed to find flipper")
-            return None
-
-        flipper = FlipperStorage(port)
-        for i in range(retry_count):
-            try:
-                flipper.start()
-                self.logger.info("Flipper successfully started.")
-                return flipper
-            except OSError as e:
-                self.logger.info(
-                    f"Failed to start flipper (Attempt {i + 1}/{retry_count}): {e}"
-                )
-                time.sleep(1)
-
     def power_off(self):
-        if not (flipper := self._get_flipper(retry_count=10)):
+        if not (
+            flipper := connect_flipper(self.logger, self.args.port, retry_count=10)
+        ):
             return 1
 
         self.logger.info("Powering off")
@@ -67,7 +38,9 @@ class Main(App):
         return 0
 
     def reboot(self):
-        if not (flipper := self._get_flipper(retry_count=10)):
+        if not (
+            flipper := connect_flipper(self.logger, self.args.port, retry_count=10)
+        ):
             return 1
 
         self.logger.info("Rebooting")
@@ -76,7 +49,9 @@ class Main(App):
         return 0
 
     def reboot2dfu(self):
-        if not (flipper := self._get_flipper(retry_count=10)):
+        if not (
+            flipper := connect_flipper(self.logger, self.args.port, retry_count=10)
+        ):
             return 1
 
         self.logger.info("Rebooting to DFU")

@@ -48,8 +48,11 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends \
         libgtk-3-0 libglib2.0-0 libpixman-1-0 libfdt1 libslirp0 \
         dosfstools mtools procps curl jq ca-certificates \
- && rm -rf /var/lib/apt/lists/* \
- && pip install --no-cache-dir pillow numpy websockets
+ && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir --require-hashes -r /tmp/requirements.txt \
+ && rm -f /tmp/requirements.txt
 
 COPY --from=build /opt/flipperemu /opt/flipperemu
 # Nothing may be missing, or the first visitor finds out.

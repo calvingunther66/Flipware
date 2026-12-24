@@ -5,6 +5,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { JSDOM } from "jsdom";
 
+import {
+  clearAnnouncements,
+  popAnnouncementHost,
+  pushAnnouncementHost,
+} from "../public/js/a11y-announce.js";
 import { initLogToolbar, BUG_REPORT_URL } from "../public/js/log-toolbar.js";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -26,6 +31,7 @@ function createDom(bodyHtml, { clipboard = undefined } = {}) {
   });
 
   const cleanup = () => {
+    clearAnnouncements();
     globalThis.document = origDoc;
     if (origNav) Object.defineProperty(globalThis, "navigator", origNav);
     dom.window.close();
@@ -229,4 +235,88 @@ test("all five web tool pages include the log toolbar and faq includes #sd-card"
   assert.match(sdFaq.textContent, /reseat/i);
   assert.match(sdFaq.textContent, /FAT32/);
   assert.match(sdFaq.textContent, /Re-check SD/);
+});
+
+test("downloadLog announces via modal live region when collapsed or modal is open, repeats on consecutive clicks, and avoids duplicates when expanded", async () => {
+  const { doc, cleanup } = createDom(`
+    <details class="log">
+      <summary>Details</summary>
+      <pre id="log"></pre>
+    </details>
+    <dialog id="test-modal" open></dialog>
+  `);
+  const origCreate = URL.createObjectURL;
+  const origRevoke = URL.revokeObjectURL;
+  URL.createObjectURL = () => "blob:mock-announce";
+  URL.revokeObjectURL = () => {};
+
+  const origCreateElement = doc.createElement.bind(doc);
+  doc.createElement = (tag, ...rest) => {
+    const el = origCreateElement(tag, ...rest);
+    if (String(tag).toLowerCase() === "a") {
+      el.click = () => {};
+    }
+    return el;
+  };
+
+  try {
+    const details = doc.querySelector("details.log");
+    const dialog = doc.getElementById("test-modal");
+    const api = initLogToolbar({ filename: "flipware-installer-log.txt", doc });
+
+    // 1. Collapsed details.log with an active modal host routes to the modal live region
+    pushAnnouncementHost(dialog);
+    await new Promise((r) => setTimeout(r, 70));
+
+    const modalPolite = dialog.querySelector('[data-a11y-announce="polite"]');
+    assert.ok(modalPolite, "modal polite live region mounted");
+
+    api.downloadLog();
+    assert.equal(doc.getElementById("log-status").textContent, "Downloaded.");
+    assert.equal(modalPolite.textContent, "Downloaded flipware-installer-log.txt.");
+
+    // 2. Consecutive click re-announces via { force: true } clear-and-reinsert
+    api.downloadLog();
+    assert.equal(modalPolite.textContent, "", "force clears existing text before re-inserting");
+    await Promise.resolve();
+    assert.equal(modalPolite.textContent, "Downloaded flipware-installer-log.txt.");
+
+    // 3. Open details.log while modal dialog is still open still announces via modal host
+    details.open = true;
+    api.downloadLog();
+    assert.equal(
+      modalPolite.textContent,
+      "",
+      "re-announces in modal even when details.log is open",
+    );
+    await Promise.resolve();
+    assert.equal(modalPolite.textContent, "Downloaded flipware-installer-log.txt.");
+
+    // 4. Expanded details.log with no modal open avoids duplicate announcePolite()
+    popAnnouncementHost(dialog);
+    dialog.removeAttribute("open");
+    clearAnnouncements();
+
+    api.downloadLog();
+    await new Promise((r) => setTimeout(r, 70));
+    assert.equal(doc.getElementById("log-status").textContent, "Downloaded.");
+    assert.equal(
+      doc.getElementById("a11y-announce-polite")?.textContent || "",
+      "",
+      "does not duplicate announcement when details.log is open without a modal",
+    );
+
+    // 5. Collapsed details.log with no modal open announces via body live region
+    details.open = false;
+    api.downloadLog();
+    await new Promise((r) => setTimeout(r, 70));
+    assert.equal(
+      doc.getElementById("a11y-announce-polite")?.textContent,
+      "Downloaded flipware-installer-log.txt.",
+    );
+  } finally {
+    URL.createObjectURL = origCreate;
+    URL.revokeObjectURL = origRevoke;
+    cleanup();
+  }
 });

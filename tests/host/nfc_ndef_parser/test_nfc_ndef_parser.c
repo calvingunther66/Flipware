@@ -413,6 +413,183 @@ static void test_valid_exact_standard_records(void) {
     furi_string_free(out);
 }
 
+/* Case 8: Non-short WiFi WSC record with payload_len = 0xFFFFFFE3 must not wrap or loop. */
+static void test_wifi_record_huge_payload_len_wrap(void) {
+    static const char wifi_type[] = "application/vnd.wfa.wsc";
+    const size_t type_len = sizeof(wifi_type) - 1;
+    uint8_t msg[64];
+    size_t off = 0;
+
+    // Record 1 (29B): MB=1, ME=0, SR=0, TNF=2, type_len=23, payload_len=0
+    msg[off++] = 0x82;
+    msg[off++] = (uint8_t)type_len;
+    msg[off++] = 0x00;
+    msg[off++] = 0x00;
+    msg[off++] = 0x00;
+    msg[off++] = 0x00;
+    memcpy(msg + off, wifi_type, type_len);
+    off += type_len;
+
+    // Record 2 (29B): MB=0, ME=0, SR=0, TNF=2, type_len=23, payload_len=0xFFFFFFE3
+    msg[off++] = 0x02;
+    msg[off++] = (uint8_t)type_len;
+    msg[off++] = 0xFF;
+    msg[off++] = 0xFF;
+    msg[off++] = 0xFF;
+    msg[off++] = 0xE3;
+    memcpy(msg + off, wifi_type, type_len);
+    off += type_len;
+
+    assert(off == 58);
+
+    NfcDevice dev;
+    init_ul_device(&dev, MfUltralightTypeNTAG213, 0x12, msg, off);
+
+    FuriString* out = furi_string_alloc();
+    bool ok = run_ul_parse(&dev, out);
+    assert(!ok);
+    assert(furi_string_empty(out));
+    furi_string_free(out);
+}
+
+/* Case 9: Short Text ('T') records with payload_len < 3 must return false without underflowing
+ * len - 3 or reading canary bytes past the record/TLV terminator. */
+static void test_short_text_record_underflow(void) {
+    static const char canary[] = "CANARY_OOB_MARKER";
+    const uint8_t payloads[2][2] = {
+        {'A', 0},
+        {0x02, 'e'},
+    };
+
+    for(uint8_t plen = 1; plen <= 2; plen++) {
+        uint8_t msg[16];
+        size_t msg_len =
+            append_short_record(msg, sizeof(msg), 0, 0xD1, "T", 1, payloads[plen - 1], plen);
+
+        NfcDevice dev;
+        init_ul_device(&dev, MfUltralightTypeNTAG213, 0x12, msg, msg_len);
+
+        // Place canary bytes immediately after TLV header (2B) + msg + terminator (1B)
+        uint8_t* user = &dev.ul.page[4].data[0];
+        size_t after_tlv = 2 + msg_len + 1;
+        memcpy(user + after_tlv, canary, sizeof(canary) - 1);
+
+        FuriString* out = furi_string_alloc();
+        bool ok = run_ul_parse(&dev, out);
+        assert(!ok);
+        assert(furi_string_empty(out));
+        assert(strstr(furi_string_get_cstr(out), canary) == NULL);
+        furi_string_free(out);
+    }
+}
+
+/* Case 10: Edge cases that must remain valid: Text record with len == 3 (empty text)
+ * and records with payload_len == 0 (Empty). */
+static void test_valid_empty_text_and_empty_record(void) {
+    uint8_t msg[32];
+    size_t off = 0;
+
+    const uint8_t empty_text_payload[] = {0x02, 'e', 'n'};
+    off = append_short_record(
+        msg, sizeof(msg), off, 0x91, "T", 1, empty_text_payload, sizeof(empty_text_payload));
+    off = append_short_record(msg, sizeof(msg), off, 0x51, "T", 1, NULL, 0);
+
+    NfcDevice dev;
+    init_ul_device(&dev, MfUltralightTypeNTAG213, 0x12, msg, off);
+
+    FuriString* out = furi_string_alloc();
+    bool ok = run_ul_parse(&dev, out);
+    const char* s = furi_string_get_cstr(out);
+    assert(ok);
+    assert(strstr(s, "M1-R1: Text\n") != NULL);
+    assert(strstr(s, "M1-R2: Empty\n") != NULL);
+    furi_string_free(out);
+}
+
+/* Case 11: Out-of-bounds id_len (with heap-allocated type), truncated WiFi TLV fields,
+ * and TLV length exceeding card user area must all fail cleanly without leaking memory. */
+static void test_oob_id_len_wifi_and_tlv_bounds(void) {
+    FuriString* out = furi_string_alloc();
+
+    // Subcase A: id_len exceeds remaining message bytes with heap-allocated type (> 32 bytes)
+    {
+        const char long_type[] = "application/x-custom-long-record-type-01"; // 40 bytes
+        uint8_t msg[64];
+        size_t off = 0;
+        msg[off++] = 0xDA; // MB | ME | SR | IL | MediaType
+        msg[off++] = sizeof(long_type) - 1;
+        msg[off++] = 0x00; // payload_len = 0
+        msg[off++] = 0x20; // id_len = 32 (exceeds remaining 0 bytes after type)
+        memcpy(msg + off, long_type, sizeof(long_type) - 1);
+        off += sizeof(long_type) - 1;
+
+        NfcDevice dev;
+        init_ul_device(&dev, MfUltralightTypeNTAG213, 0x12, msg, off);
+        assert(!run_ul_parse(&dev, out));
+        assert(furi_string_empty(out));
+    }
+
+    // Subcase B: WiFi record with truncated 2-byte trailing field header (< 4 bytes)
+    {
+        const uint8_t truncated_wifi[] = {0x10, 0x0E};
+        uint8_t msg[64];
+        size_t off = append_short_record(
+            msg,
+            sizeof(msg),
+            0,
+            0xD2,
+            "application/vnd.wfa.wsc",
+            23,
+            truncated_wifi,
+            sizeof(truncated_wifi));
+
+        NfcDevice dev;
+        init_ul_device(&dev, MfUltralightTypeNTAG213, 0x12, msg, off);
+        assert(!run_ul_parse(&dev, out));
+        assert(furi_string_empty(out));
+    }
+
+    // Subcase C: WiFi credential field with truncated 2-byte sub-field header (< 4 bytes)
+    {
+        const uint8_t truncated_cred[] = {0x10, 0x0E, 0x00, 0x02, 0x10, 0x45};
+        uint8_t msg[64];
+        size_t off = append_short_record(
+            msg,
+            sizeof(msg),
+            0,
+            0xD2,
+            "application/vnd.wfa.wsc",
+            23,
+            truncated_cred,
+            sizeof(truncated_cred));
+
+        NfcDevice dev;
+        init_ul_device(&dev, MfUltralightTypeNTAG213, 0x12, msg, off);
+        assert(!run_ul_parse(&dev, out));
+        assert(furi_string_empty(out));
+    }
+
+    // Subcase D: TLV length exceeding user data area
+    {
+        NfcDevice dev;
+        memset(&dev, 0, sizeof(dev));
+        dev.ul.type = MfUltralightTypeNTAG213;
+        dev.name = "NTAG213";
+        dev.ul.page[3].data[0] = 0xE1;
+        dev.ul.page[3].data[1] = 0x10;
+        dev.ul.page[3].data[2] = 0x02; // 16 bytes user area
+        dev.ul.page[3].data[3] = 0x00;
+        // Proprietary TLV with 100-byte length > 16-byte user area
+        dev.ul.page[4].data[0] = 0xFD;
+        dev.ul.page[4].data[1] = 100;
+
+        assert(!run_ul_parse(&dev, out));
+        assert(furi_string_empty(out));
+    }
+
+    furi_string_free(out);
+}
+
 int main(void) {
     test_empty_type_nested_ntag213();
     test_deep_smartposter_ntag216();
@@ -421,6 +598,10 @@ int main(void) {
     test_truncated_and_empty_type_prefixes();
     test_valid_single_level_smartposter();
     test_valid_exact_standard_records();
+    test_wifi_record_huge_payload_len_wrap();
+    test_short_text_record_underflow();
+    test_valid_empty_text_and_empty_record();
+    test_oob_id_len_wifi_and_tlv_bounds();
     printf("nfc_ndef_parser: all tests passed\n");
     return 0;
 }
