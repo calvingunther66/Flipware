@@ -103,8 +103,10 @@ const state = {
   updating: false,
   busy: false,
   dfuActive: false,
+  dfuPhase: "ready", // "reboot" | "ready" | "flashing" | "reconnect" | "retry"
   dfuDevices: [],
   dfuSelectedDevice: null,
+  pendingDfuHandoff: false,
   requestedTag: "",
   requestedChannel: "",
   invalidChannel: "",
@@ -644,6 +646,11 @@ function refresh() {
   if ($("repair-dfu")) $("repair-dfu").disabled = state.busy || state.dfuActive;
   if ($("dfu-detected-action")) $("dfu-detected-action").disabled = state.busy || state.dfuActive;
   if ($("radio-hint-repair")) $("radio-hint-repair").disabled = state.busy || state.dfuActive;
+  if (state.dfuPhase === "reboot" && !connected && !state.busy && !state.dfuActive) {
+    setDfuPhase("ready");
+  } else {
+    syncDfuPrimaryButton();
+  }
   const stopWait = $("stop-wait");
   if (stopWait) {
     if (!state.polling && !stopWait.hidden) {
@@ -1464,6 +1471,9 @@ const connection = new FlipperConnection({
     showDevice(device);
     if (remote) await remote.attachSession(session);
     setStatus("connect-status", auto ? "Auto-connected via USB." : "Connected.", "ok");
+    if (state.pendingDfuHandoff) {
+      completePostDfuHandoff(device);
+    }
     track("installer_connect", { result: "ok" });
   },
   onBeforeDisconnect: async () => {
@@ -1518,24 +1528,27 @@ async function manualDisconnect() {
 }
 
 async function connect() {
-  if (isConnectButtonBusy()) return;
+  if (isConnectButtonBusy()) return { ok: false, cancelled: false, busy: true };
   return preserveFocus(
     $("step-connect"),
     async () => {
       stopPolling();
       state.userDisconnected = false;
       setStatus("connect-status", "");
-      $("install-status").dataset.sticky = "";
+      if (!state.pendingDfuHandoff) {
+        $("install-status").dataset.sticky = "";
+      }
       const res = await connection.connect();
       if (res.ok || res.cancelled) {
         refresh();
-        return;
+        return res;
       }
       const { reason } = renderConnectError("connect-status", res, { onRetry: connect });
       if (reason === "no_answer" || reason === "error") {
         track("installer_connect", { result: reason });
       }
       refresh();
+      return res;
     },
     { fallback: () => [$("connect")] },
   );
@@ -1667,6 +1680,55 @@ function setProgress(percent, { immediate = false } = {}) {
   progressScheduler.schedule("install", { stage: "", percent: normalized });
 }
 
+function completePostDfuHandoff(device) {
+  state.pendingDfuHandoff = false;
+  const dfuDlg = $("dfu-repair-dialog");
+  if (dfuDlg && (dfuDlg.open || dfuDlg.hasAttribute("open"))) {
+    dfuDialogFocus.close(dfuDlg, { restoreFocus: false });
+  }
+  $("install-status").dataset.sticky = "1";
+  $("stage").textContent = "Reconnected after reboot";
+  if (device.radioAlive === false) {
+    log("warn", "DFU repair reconnected, but radio stack is stopped; prompting for .tgz update");
+    setStatus(
+      "install-status",
+      `DFU firmware repair complete (${device.name} reports ${device.firmware}), but the wireless radio stack is stopped. Run a normal .tgz update to restore the radio stack safely, or use qFlipper if Core2 FUS recovery is needed.`,
+      "warn",
+      {
+        actions: [{ label: "Run .tgz update", onClick: install }],
+        link: {
+          href: "https://flipperzero.one/update",
+          text: "qFlipper fallback",
+          target: "_blank",
+          rel: "noopener",
+        },
+        blockActions: true,
+      },
+    );
+  } else if (device.databasesPresent === false) {
+    log(
+      "warn",
+      "DFU repair reconnected, but SD card databases are missing; prompting for .tgz update",
+    );
+    setStatus(
+      "install-status",
+      `DFU firmware repair complete (${device.name} reports ${device.firmware}), but SD card databases are missing. Run a normal .tgz update to restore them.`,
+      "warn",
+      {
+        actions: [{ label: "Run .tgz update", onClick: install }],
+        blockActions: true,
+      },
+    );
+  } else {
+    setStatus(
+      "install-status",
+      `DFU repair complete. ${device.name} now reports ${device.firmware}.`,
+      "ok",
+    );
+    setPostFlashNextStepsVisible(true);
+  }
+}
+
 function startPostRebootPolling({ reason = "install" } = {}) {
   stopPolling();
   const { intervalMs, timeoutMs } = pollConfig;
@@ -1689,28 +1751,29 @@ function startPostRebootPolling({ reason = "install" } = {}) {
     if (reason === "dfu-repair") {
       setStatus(
         "install-status",
-        "The Flipper didn't reconnect in normal OS mode after DFU flashing. If it still fails to boot or needs option-byte / Core2 FUS repair, use qFlipper.",
+        "Automatic reconnection timed out after DFU flashing. If your Flipper is back on its desktop, click Connect Flipper to grant USB serial access. If it failed to boot or needs STM32WB55 option-byte / Core2 FUS repair, recover with qFlipper.",
         "warn",
         {
+          actions: [{ label: "Connect Flipper", onClick: connect }],
           link: {
             href: "https://flipperzero.one/update",
             text: "Recover with qFlipper",
             target: "_blank",
             rel: "noopener",
           },
+          blockActions: true,
         },
       );
-      if ($("dfu-stage"))
-        $("dfu-stage").textContent = "Timed out waiting for Flipper to boot into OS mode.";
+      if ($("dfu-stage")) $("dfu-stage").textContent = "Automatic reconnection timed out.";
       if ($("dfu-status")) {
         setStatus(
           "dfu-status",
-          "Firmware was flashed, but the Flipper didn't boot into normal OS mode within 3 minutes. It may need STM32WB55 option-byte or Core2 FUS repair with qFlipper.",
+          "Firmware was flashed, but automatic USB serial reconnection timed out. If your Flipper is on its desktop, click Connect Flipper below to grant USB serial access. If it failed to boot or needs STM32WB55 option-byte / Core2 FUS repair, recover with qFlipper.",
           "warn",
         );
       }
       if ($("dfu-fallback-help")) $("dfu-fallback-help").hidden = false;
-      if ($("dfu-retry")) $("dfu-retry").hidden = false;
+      setDfuPhase("reconnect");
     } else {
       setStatus(
         "install-status",
@@ -1765,53 +1828,8 @@ function startPostRebootPolling({ reason = "install" } = {}) {
         setStatus("connect-status", "Auto-connected via USB.", "ok");
         $("install-status").dataset.sticky = "1";
         $("stage").textContent = "Reconnected after reboot";
-        if (reason === "dfu-repair") {
-          const dfuDlg = $("dfu-repair-dialog");
-          if (dfuDlg && (dfuDlg.open || dfuDlg.hasAttribute("open"))) {
-            dfuDialogFocus.close(dfuDlg, { restoreFocus: false });
-          }
-          if (device.radioAlive === false) {
-            log(
-              "warn",
-              "DFU repair reconnected, but radio stack is stopped; prompting for .tgz update",
-            );
-            setStatus(
-              "install-status",
-              `DFU firmware repair complete (${device.name} reports ${device.firmware}), but the wireless radio stack is stopped. Run a normal .tgz update to restore the radio stack safely, or use qFlipper if Core2 FUS recovery is needed.`,
-              "warn",
-              {
-                actions: [{ label: "Run .tgz update", onClick: install }],
-                link: {
-                  href: "https://flipperzero.one/update",
-                  text: "qFlipper fallback",
-                  target: "_blank",
-                  rel: "noopener",
-                },
-                blockActions: true,
-              },
-            );
-          } else if (device.databasesPresent === false) {
-            log(
-              "warn",
-              "DFU repair reconnected, but SD card databases are missing; prompting for .tgz update",
-            );
-            setStatus(
-              "install-status",
-              `DFU firmware repair complete (${device.name} reports ${device.firmware}), but SD card databases are missing. Run a normal .tgz update to restore them.`,
-              "warn",
-              {
-                actions: [{ label: "Run .tgz update", onClick: install }],
-                blockActions: true,
-              },
-            );
-          } else {
-            setStatus(
-              "install-status",
-              `DFU repair complete. ${device.name} now reports ${device.firmware}.`,
-              "ok",
-            );
-            setPostFlashNextStepsVisible(true);
-          }
+        if (reason === "dfu-repair" || state.pendingDfuHandoff) {
+          completePostDfuHandoff(device);
         } else {
           const msg =
             reason === "factory-reset"
@@ -1871,6 +1889,7 @@ async function install() {
     $("step-install"),
     async () => {
       stopPolling();
+      state.pendingDfuHandoff = false;
       state.busy = true;
       $("install-status").dataset.sticky = "";
       setPostFlashNextStepsVisible(false);
@@ -2245,6 +2264,18 @@ async function runMaintenanceRebootOs() {
   );
 }
 
+async function rebootSessionToDfu() {
+  if (remote) {
+    remote.closeModal({ restoreFocus: false });
+    await remote.pauseForBusy("Rebooting into DFU…");
+  }
+  await state.session.rebootToDfu();
+  log("info", "Sent DFU reboot request");
+  track("updater_maint_reboot", { mode: "dfu" });
+  await disconnect();
+  $("device").hidden = true;
+}
+
 async function runMaintenanceRebootDfu() {
   if (!state.session || state.busy || state.polling) return;
   const ok = await confirmMaintenanceAction({
@@ -2263,15 +2294,7 @@ async function runMaintenanceRebootDfu() {
       setStatus("maint-status", "");
       refresh();
       try {
-        if (remote) {
-          remote.closeModal({ restoreFocus: false });
-          await remote.pauseForBusy("Rebooting into DFU…");
-        }
-        await state.session.rebootToDfu();
-        log("info", "Sent DFU reboot request");
-        track("updater_maint_reboot", { mode: "dfu" });
-        await disconnect();
-        $("device").hidden = true;
+        await rebootSessionToDfu();
         setStatus(
           "connect-status",
           "The Flipper rebooted into DFU mode and disconnected. Click Connect DFU to flash firmware in your browser, or hold LEFT + BACK for 5 seconds to return to normal mode.",
@@ -2495,6 +2518,95 @@ function bindWebUsbEvents() {
   });
 }
 
+const DFU_PHASE_LABELS = {
+  reboot: "Reboot into DFU mode",
+  ready: "Connect DFU & Repair",
+  flashing: "Flashing…",
+  reconnect: "Connect Flipper",
+  retry: "Retry DFU Repair",
+};
+
+function syncDfuPrimaryButton() {
+  const btn = $("dfu-start");
+  if (!btn) return;
+  const phase = state.dfuPhase || "ready";
+  btn.textContent = DFU_PHASE_LABELS[phase] || DFU_PHASE_LABELS.ready;
+  const webUsbReady = isWebUsbSupported() && window.isSecureContext;
+  if (phase === "flashing") {
+    btn.disabled = true;
+  } else if (phase === "reconnect") {
+    btn.disabled = state.busy || state.dfuActive || connection.connecting;
+  } else if (phase === "reboot") {
+    btn.disabled = !webUsbReady || state.busy || state.dfuActive || !state.session;
+  } else {
+    btn.disabled = !webUsbReady || state.busy || state.dfuActive;
+  }
+}
+
+function setDfuPhase(phase) {
+  state.dfuPhase = phase;
+  syncDfuPrimaryButton();
+}
+
+async function runDfuModalRebootToDfu() {
+  if (!state.session || state.busy || state.dfuActive) return;
+  state.busy = true;
+  if ($("dfu-close")) $("dfu-close").disabled = true;
+  setStatus("dfu-status", "Rebooting Flipper into DFU mode…");
+  syncDfuPrimaryButton();
+  refresh();
+  try {
+    await rebootSessionToDfu();
+    dfuLog("info", "DFU: Flipper rebooted into DFU mode");
+    state.busy = false;
+    if ($("dfu-close")) $("dfu-close").disabled = false;
+    setDfuPhase("ready");
+    setStatus(
+      "dfu-status",
+      "Flipper rebooted into DFU mode. Click Connect DFU & Repair to select the DFU device and flash firmware.",
+      "ok",
+    );
+    refresh();
+    refreshKnownDfuDevices();
+    if ($("dfu-start") && document.activeElement === document.body) {
+      $("dfu-start").focus();
+    }
+  } catch (e) {
+    log("error", e.stack || e.message);
+    const detail = e instanceof RpcError ? describeStatus(e.status) : e.message;
+    dfuLog("error", `DFU reboot failed: ${detail}`);
+    setStatus(
+      "dfu-status",
+      `DFU reboot failed: ${detail}. Hold LEFT + BACK for 5 seconds to enter DFU mode manually.`,
+      "bad",
+    );
+    state.busy = false;
+    if ($("dfu-close")) $("dfu-close").disabled = false;
+    if (remote && state.session && !state.session.closed) {
+      await remote.resumeAfterBusy();
+    }
+    setDfuPhase(state.session ? "reboot" : "ready");
+    refresh();
+  }
+}
+
+async function connectFromDfuModal() {
+  const res = await connect();
+  const dialog = $("dfu-repair-dialog");
+  const isOpen = !!(dialog && (dialog.open || dialog.hasAttribute("open")));
+  if (isOpen && res && !res.ok && !res.cancelled && !res.busy) {
+    renderConnectError("dfu-status", res);
+    setDfuPhase("reconnect");
+  }
+}
+
+function onDfuPrimaryActionClick() {
+  if (state.dfuPhase === "reboot") return runDfuModalRebootToDfu();
+  if (state.dfuPhase === "reconnect") return connectFromDfuModal();
+  if (state.dfuPhase === "retry") return runDfuRepair({ forceChooser: true });
+  return runDfuRepair();
+}
+
 function openDfuRepairDialog({ device = null, autoStart = false } = {}) {
   const dialog = $("dfu-repair-dialog");
   if (!dialog) return;
@@ -2503,32 +2615,37 @@ function openDfuRepairDialog({ device = null, autoStart = false } = {}) {
   updateDfuReleaseSummary();
 
   if (!state.dfuActive) {
-    if ($("dfu-progress")) $("dfu-progress").hidden = true;
-    if ($("dfu-stage")) $("dfu-stage").textContent = "";
-    if ($("dfu-retry")) $("dfu-retry").hidden = true;
-    if ($("dfu-fallback-help")) $("dfu-fallback-help").hidden = true;
     if ($("dfu-close")) $("dfu-close").disabled = false;
+    const preserveReconnect =
+      !autoStart && !device && state.pendingDfuHandoff && state.polling && !state.session;
 
-    const webUsbReady = isWebUsbSupported() && window.isSecureContext;
-    if (!webUsbReady) {
-      if ($("dfu-start")) $("dfu-start").disabled = true;
-      if ($("dfu-fallback-help")) $("dfu-fallback-help").hidden = false;
-      setStatus(
-        "dfu-status",
-        "This browser does not support WebUSB, which is required for in-browser DFU repair. Use Chrome, Edge, or Opera over HTTPS, or recover with qFlipper.",
-        "warn",
-      );
-    } else {
-      if ($("dfu-start")) $("dfu-start").disabled = false;
-      if (state.session) {
+    if (!preserveReconnect) {
+      if ($("dfu-progress")) $("dfu-progress").hidden = true;
+      if ($("dfu-stage")) $("dfu-stage").textContent = "";
+      if ($("dfu-fallback-help")) $("dfu-fallback-help").hidden = true;
+
+      const webUsbReady = isWebUsbSupported() && window.isSecureContext;
+      if (!webUsbReady) {
+        setDfuPhase("ready");
+        if ($("dfu-fallback-help")) $("dfu-fallback-help").hidden = false;
         setStatus(
           "dfu-status",
-          "Your Flipper is currently connected in normal OS mode. Reboot into DFU mode (Device maintenance → Reboot DFU, or hold LEFT + BACK for 5 seconds), then click Connect DFU & Repair.",
+          "This browser does not support WebUSB, which is required for in-browser DFU repair. Use Chrome, Edge, or Opera over HTTPS, or recover with qFlipper.",
+          "warn",
+        );
+      } else if (state.session) {
+        setDfuPhase("reboot");
+        setStatus(
+          "dfu-status",
+          "Your Flipper is currently connected in normal OS mode. Click Reboot into DFU mode below (or hold LEFT + BACK for 5 seconds), then click Connect DFU & Repair.",
           "warn",
         );
       } else {
+        setDfuPhase("ready");
         setStatus("dfu-status", "");
       }
+    } else {
+      setDfuPhase("reconnect");
     }
   }
 
@@ -2547,11 +2664,12 @@ function openDfuRepairDialog({ device = null, autoStart = false } = {}) {
 function closeDfuRepairDialog() {
   if (state.dfuActive) return;
   if ($("dfu-log-status")) $("dfu-log-status").textContent = "";
+  state.dfuSelectedDevice = null;
   const dialog = $("dfu-repair-dialog");
   if (dialog) dfuDialogFocus.close(dialog);
 }
 
-async function runDfuRepair({ device = null } = {}) {
+async function runDfuRepair({ device = null, forceChooser = false } = {}) {
   if (state.busy || state.dfuActive) return;
   if (!isWebUsbSupported() || !window.isSecureContext) {
     if ($("dfu-fallback-help")) $("dfu-fallback-help").hidden = false;
@@ -2574,15 +2692,18 @@ async function runDfuRepair({ device = null } = {}) {
   }
 
   // Acquire WebUSB device on the user gesture before downloading/erasing.
-  let usbDevice = device || state.dfuSelectedDevice || state.dfuDevices[0] || null;
+  let usbDevice = forceChooser
+    ? null
+    : device || state.dfuSelectedDevice || state.dfuDevices[0] || null;
   if (!usbDevice) {
     try {
       usbDevice = await requestDfuDevice();
     } catch (err) {
+      state.dfuSelectedDevice = null;
       const info = describeDfuError(err);
       dfuLog(info.cancelled ? "info" : "error", `DFU select: ${info.message}`);
       setStatus("dfu-status", info.message, info.cancelled ? "warn" : "bad");
-      if ($("dfu-retry")) $("dfu-retry").hidden = info.cancelled;
+      setDfuPhase(info.cancelled ? "ready" : "retry");
       if ($("dfu-fallback-help")) {
         $("dfu-fallback-help").hidden = !(info.showDriverHelp || info.showFusHelp);
       }
@@ -2597,12 +2718,12 @@ async function runDfuRepair({ device = null } = {}) {
   }
 
   stopPolling();
+  state.pendingDfuHandoff = false;
   state.userDisconnected = false;
   state.busy = true;
   state.dfuActive = true;
-  if ($("dfu-retry")) $("dfu-retry").hidden = true;
   if ($("dfu-fallback-help")) $("dfu-fallback-help").hidden = true;
-  if ($("dfu-start")) $("dfu-start").disabled = true;
+  setDfuPhase("flashing");
   if ($("dfu-close")) $("dfu-close").disabled = true;
   setStatus("dfu-status", "Keep the Flipper plugged in and this tab open during DFU repair.");
   applyDfuProgress(0, `Downloading ${r.dfu.name}…`);
@@ -2674,24 +2795,30 @@ async function runDfuRepair({ device = null } = {}) {
     await dfuDev.close();
     dfuDev = null;
 
-    applyDfuProgress(100, "DFU flash complete. Waiting for Flipper to boot into OS…");
+    applyDfuProgress(100, "DFU flash complete. Flipper is rebooting into OS.");
     setStatus(
       "dfu-status",
-      "Firmware flashed and verified. Waiting for Flipper to reconnect over USB serial…",
+      "Firmware flashed and verified. First-time browser users must grant USB serial access once the Flipper desktop appears. Returning devices reconnect automatically.",
       "ok",
     );
     dfuLog("info", "DFU: flash complete; waiting for Web Serial reconnection");
     track("dfu_repair_done", { release: r.tag });
 
+    state.dfuSelectedDevice = null;
+    state.pendingDfuHandoff = true;
     state.dfuActive = false;
     state.busy = false;
+    setDfuPhase("reconnect");
     if ($("dfu-close")) $("dfu-close").disabled = false;
     $("stage").textContent = "Waiting for Flipper to boot into OS and reconnect…";
     $("install-status").dataset.sticky = "1";
     setStatus(
       "install-status",
-      "DFU firmware flashed. Waiting for Flipper to reboot into OS and reconnect…",
+      "DFU firmware flashed. Waiting for Flipper to reboot into OS and reconnect… First-time browser users can click Connect Flipper once the Flipper desktop appears.",
       "ok",
+      {
+        actions: [{ label: "Connect Flipper", onClick: connect }],
+      },
     );
     refresh();
     startPostRebootPolling({ reason: "dfu-repair" });
@@ -2700,14 +2827,14 @@ async function runDfuRepair({ device = null } = {}) {
       await dfuDev.close();
       dfuDev = null;
     }
+    state.dfuSelectedDevice = null;
     state.dfuActive = false;
     state.busy = false;
-    if ($("dfu-start")) $("dfu-start").disabled = false;
     if ($("dfu-close")) $("dfu-close").disabled = false;
     const info = describeDfuError(err);
     dfuLog("error", `DFU repair failed: ${info.message}`);
     setStatus("dfu-status", info.message, info.cancelled ? "warn" : "bad");
-    if ($("dfu-retry")) $("dfu-retry").hidden = info.cancelled;
+    setDfuPhase(info.cancelled ? "ready" : "retry");
     if ($("dfu-fallback-help")) {
       $("dfu-fallback-help").hidden = !(info.showDriverHelp || info.showFusHelp);
     }
@@ -2944,8 +3071,7 @@ function init() {
   if ($("radio-hint-repair")) {
     $("radio-hint-repair").addEventListener("click", () => openDfuRepairDialog());
   }
-  if ($("dfu-start")) $("dfu-start").addEventListener("click", () => runDfuRepair());
-  if ($("dfu-retry")) $("dfu-retry").addEventListener("click", () => runDfuRepair());
+  if ($("dfu-start")) $("dfu-start").addEventListener("click", onDfuPrimaryActionClick);
   if ($("dfu-close")) $("dfu-close").addEventListener("click", closeDfuRepairDialog);
   if ($("dfu-download-log")) {
     $("dfu-download-log").addEventListener("click", () => {
