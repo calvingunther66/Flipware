@@ -286,6 +286,34 @@ bool ppk_read(Nfc* nfc, NfcDevice* device, const PpkCardConfig* config) {
     return is_read;
 }
 
+static void ppk_ticket_data_init(TicketData* ticket) {
+    furi_assert(ticket);
+    ticket->departure_name = furi_string_alloc();
+    ticket->destination_name = furi_string_alloc();
+    ticket->trip_start_sta_name = furi_string_alloc();
+    ticket->trip_end_sta_name = furi_string_alloc();
+}
+
+static void ppk_ticket_data_deinit(TicketData* ticket) {
+    furi_assert(ticket);
+    if(ticket->departure_name) {
+        furi_string_free(ticket->departure_name);
+        ticket->departure_name = NULL;
+    }
+    if(ticket->destination_name) {
+        furi_string_free(ticket->destination_name);
+        ticket->destination_name = NULL;
+    }
+    if(ticket->trip_start_sta_name) {
+        furi_string_free(ticket->trip_start_sta_name);
+        ticket->trip_start_sta_name = NULL;
+    }
+    if(ticket->trip_end_sta_name) {
+        furi_string_free(ticket->trip_end_sta_name);
+        ticket->trip_end_sta_name = NULL;
+    }
+}
+
 bool ppk_parse(const NfcDevice* device, FuriString* parsed_data, const PpkCardConfig* config) {
     furi_assert(device);
     furi_assert(config);
@@ -302,10 +330,7 @@ bool ppk_parse(const NfcDevice* device, FuriString* parsed_data, const PpkCardCo
 
         Storage* storage = furi_record_open(RECORD_STORAGE);
         TicketData primary_ticket = {0};
-        primary_ticket.departure_name = furi_string_alloc();
-        primary_ticket.destination_name = furi_string_alloc();
-        primary_ticket.trip_start_sta_name = furi_string_alloc();
-        primary_ticket.trip_end_sta_name = furi_string_alloc();
+        ppk_ticket_data_init(&primary_ticket);
         ppk_extract_data(storage, data, config, &primary_ticket, false);
 
         if(config->format_accompany_card &&
@@ -315,24 +340,16 @@ bool ppk_parse(const NfcDevice* device, FuriString* parsed_data, const PpkCardCo
             ppk_printf_transport_card(config, parsed_data, &primary_ticket, false);
         }
 
-        furi_string_free(primary_ticket.departure_name);
-        furi_string_free(primary_ticket.destination_name);
-        furi_string_free(primary_ticket.trip_start_sta_name);
-        furi_string_free(primary_ticket.trip_end_sta_name);
+        const uint8_t second_ticket_marker = primary_ticket.second_ticket_marker;
+        ppk_ticket_data_deinit(&primary_ticket);
 
-        if(primary_ticket.second_ticket_marker != 0) {
+        if(second_ticket_marker != 0) {
             TicketData secondary_ticket = {0};
-            secondary_ticket.departure_name = furi_string_alloc();
-            secondary_ticket.destination_name = furi_string_alloc();
-            secondary_ticket.trip_start_sta_name = furi_string_alloc();
-            secondary_ticket.trip_end_sta_name = furi_string_alloc();
+            ppk_ticket_data_init(&secondary_ticket);
 
             ppk_extract_data(storage, data, config, &secondary_ticket, true);
             ppk_printf_transport_card(config, parsed_data, &secondary_ticket, true);
-            furi_string_free(primary_ticket.departure_name);
-            furi_string_free(primary_ticket.destination_name);
-            furi_string_free(primary_ticket.trip_start_sta_name);
-            furi_string_free(primary_ticket.trip_end_sta_name);
+            ppk_ticket_data_deinit(&secondary_ticket);
         }
 
         furi_record_close(RECORD_STORAGE);
