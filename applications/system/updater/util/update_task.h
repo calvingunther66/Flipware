@@ -83,8 +83,6 @@ bool update_task_is_running(UpdateTask* update_task);
 
 UpdateTaskState const* update_task_get_state(UpdateTask* update_task);
 
-UpdateManifest const* update_task_get_manifest(UpdateTask* update_task);
-
 #ifdef __cplusplus
 }
 #endif

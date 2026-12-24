@@ -479,10 +479,6 @@ void infrared_text_store_set(InfraredApp* infrared, uint32_t bank, const char* f
     va_end(args);
 }
 
-void infrared_text_store_clear(InfraredApp* infrared, uint32_t bank) {
-    memset(infrared->text_store[bank], 0, INFRARED_TEXT_STORE_SIZE + 1);
-}
-
 void infrared_play_notification_message(
     const InfraredApp* infrared,
     InfraredNotificationMessage message) {
