@@ -37,12 +37,14 @@ void subghz_scene_saved_menu_on_enter(void* context) {
         subghz_scene_saved_menu_submenu_callback,
         subghz);
 
-    submenu_add_item(
-        subghz->submenu,
-        "Compare with...",
-        SubmenuIndexCompare,
-        subghz_scene_saved_menu_submenu_callback,
-        subghz);
+    if(subghz_get_load_type_file(subghz) != SubGhzLoadTypeFileRaw) {
+        submenu_add_item(
+            subghz->submenu,
+            "Compare with...",
+            SubmenuIndexCompare,
+            subghz_scene_saved_menu_submenu_callback,
+            subghz);
+    }
 
     if(!isnanf(subghz_txrx_get_latitude(subghz->txrx)) ||
        !isnanf(subghz_txrx_get_longitude(subghz->txrx)) || subghz->gps) {
