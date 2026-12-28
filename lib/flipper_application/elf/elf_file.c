@@ -5,6 +5,7 @@
 #include <elf.h>
 #include "elf_api_interface.h"
 #include "../api_hashtable/api_hashtable.h"
+#include "../module_slots/module_slot_i.h"
 
 #define TAG "Elf"
 
@@ -198,11 +199,24 @@ static ELFSection* elf_section_of(ELFFile* elf, int index) {
     return NULL;
 }
 
+static bool elf_resolve_import(ELFFile* elf, uint32_t hash, Elf32_Addr* address) {
+    const ElfApiInterface* api = elf->api_interface;
+    if(!api->resolver_callback(api, hash, address)) return false;
+    const uint8_t slot = module_slot_of_address(*address) & ~elf->slots_acquired;
+    if(!slot) return true;
+
+    // First import from the library in a module slot: keep that library there for as long
+    // as this file is loaded. It could have been replaced just before, so resolve again.
+    module_slot_acquire(slot);
+    elf->slots_acquired |= slot;
+    return api->resolver_callback(api, hash, address);
+}
+
 static Elf32_Addr elf_address_of(ELFFile* elf, Elf32_Sym* sym, const char* sName) {
     if(sym->st_shndx == SHN_UNDEF) {
         Elf32_Addr addr = 0;
         uint32_t hash = elf_symbolname_hash(sName);
-        if(elf->api_interface->resolver_callback(elf->api_interface, hash, &addr)) {
+        if(elf_resolve_import(elf, hash, &addr)) {
             return addr;
         }
     } else {
@@ -744,7 +758,7 @@ static SectionTypeInfo elf_preload_section(
 
 static Elf32_Addr elf_address_of_by_hash(ELFFile* elf, uint32_t hash) {
     Elf32_Addr addr = 0;
-    if(elf->api_interface->resolver_callback(elf->api_interface, hash, &addr)) {
+    if(elf_resolve_import(elf, hash, &addr)) {
         return addr;
     }
     return ELF_INVALID_ADDRESS;
@@ -974,6 +988,7 @@ ELFFile* elf_file_alloc(Storage* storage, const ElfApiInterface* api_interface) 
     elf->fapassets_span = (ELFSectionSpan){0};
     elf->section_table_scanned = false;
     elf->init_array_called = false;
+    elf->slots_acquired = 0;
     return elf;
 }
 
@@ -1010,6 +1025,8 @@ void elf_file_free(ELFFile* elf) {
     if(elf->debug_link_info.debug_link) {
         free(elf->debug_link_info.debug_link);
     }
+
+    module_slot_release(elf->slots_acquired);
 
     elf_file_maybe_release_fd(elf);
     free(elf);
@@ -1301,6 +1318,7 @@ ELFFileLoadStatus elf_file_load_sections(ELFFile* elf) {
     ELFSectionDict_it_t it;
 
     AddressCache_init(elf->relocation_cache);
+    module_slot_clear_error();
 
     for(ELFSectionDict_it(it, elf->sections); !ELFSectionDict_end_p(it); ELFSectionDict_next(it)) {
         ELFSectionDict_itref_t* itref = ELFSectionDict_ref(it);

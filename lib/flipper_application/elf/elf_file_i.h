@@ -67,6 +67,7 @@ struct ELFFile {
 
     bool section_table_scanned;
     bool init_array_called;
+    uint8_t slots_acquired;
 };
 
 #ifdef __cplusplus

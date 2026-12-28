@@ -129,6 +129,7 @@ Alias("api_check", api_check)
 firmware_apitable = appenv.ApiSymbolTable(
     "${BUILD_DIR}/assets/compiled/firmware_api_table.h", appenv["SDK_DEFINITION"]
 )
+Depends(firmware_apitable, appenv.Value(appenv.get("SLOT_MODULES", {})))
 Alias("api_table", firmware_apitable)
 ENV.Replace(
     FW_API_TABLE=firmware_apitable,

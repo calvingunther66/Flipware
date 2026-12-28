@@ -109,7 +109,8 @@ jobs:
         # uart: the header's serial ports and the expansion link (scripts/uart_check.py)
         # lock: a module on the expansion port cannot unlock the PIN lock (scripts/lock_check.py)
         # fwbugs: regression checks for the FW-xx bugs fixed in Flipware (scripts/fwbugs_check.py)
-        check: [smoke, update, vgm, vgm2, bench, ble, uart, lock, fwbugs]
+        # slots: libraries in flash, after damage and power loss (.github/emulator/slots_check.py)
+        check: [smoke, update, vgm, vgm2, bench, ble, uart, lock, slots, fwbugs]
     steps:
       - name: "Checkout code"
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
