@@ -461,7 +461,7 @@ static void js_vgm_use_pin(JsVgmInst* vgm, uint8_t pin) {
 static uint8_t js_vgm_pin(int32_t pin) {
     // Out of range and "none" are both 0xFF; the module refuses it where it
     // needs a pin
-    return pin < 0 || pin > 0xFF ? COPROC_BUS_PIN_NONE : pin;
+    return pin < 0 || pin > 0xFF ? COPROC_BUS_PIN_NONE : (uint8_t)pin;
 }
 
 static void js_vgm_pwm(struct mjs* mjs) {
@@ -474,14 +474,14 @@ static void js_vgm_pwm(struct mjs* mjs) {
     int32_t pin, hz;
     double duty;
     JS_VALUE_PARSE_ARGS_OR_RETURN(mjs, &args, &pin, &hz, &duty);
-    if(hz <= 0 || !(duty >= 0.0 && duty <= 100.0)) {
+    if(hz <= 0 || !(duty >= (double)0 && duty <= (double)100)) {
         JS_ERROR_AND_RETURN(
             mjs, MJS_BAD_ARGS_ERROR, "frequency must be over 0, duty from 0 to 100");
     }
 
     JsVgmInst* vgm = JS_GET_CONTEXT(mjs);
     uint32_t actual;
-    const uint16_t hundredths = (uint16_t)(duty * 100.0 + 0.5);
+    const uint16_t hundredths = (uint16_t)(duty * (double)100 + (double)0.5);
     if(!js_vgm_bus_ok(mjs, coproc_bus_pwm(vgm->coproc, js_vgm_pin(pin), hz, hundredths, &actual))) {
         return;
     }
