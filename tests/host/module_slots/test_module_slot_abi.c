@@ -17,7 +17,7 @@ static void test_header_validation(void) {
         .payload_crc32 = 0x12345678U,
         .fw_build_id = build_id,
         .symbol_count = 3U,
-        .data_offset = 192U,
+        .data_offset = 184U,
         .data_size = 8U,
         .bss_size = MODULE_SLOT_RAM_SIZE - 8U,
     };
@@ -75,10 +75,10 @@ static void test_header_validation(void) {
 
 static void test_symbol_binary_search(void) {
     const struct sym_entry entries[] = {
-        {.hash = 0x00000010U, .address = 0x080B6101U},
-        {.hash = 0x12345678U, .address = 0x080B6201U},
-        {.hash = 0x80000000U, .address = 0x080B6301U},
-        {.hash = 0xFFFFFFFEU, .address = 0x080B6401U},
+        {.hash = 0x00000010U, .address = 0x080AC101U},
+        {.hash = 0x12345678U, .address = 0x080AC201U},
+        {.hash = 0x80000000U, .address = 0x080AC301U},
+        {.hash = 0xFFFFFFFEU, .address = 0x080AC401U},
     };
     const uint32_t count = (uint32_t)(sizeof(entries) / sizeof(entries[0]));
     Elf32_Addr addr = 0;

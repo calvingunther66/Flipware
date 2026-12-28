@@ -25,7 +25,7 @@ from fbt.sdk.hashes import gnu_sym_hash  # noqa: E402
 MODULE_SLOT_MAGIC = 0x4C534C46
 MODULE_SLOT_ABI_VERSION = 2
 # ModuleSlotHeader in lib/flipper_application/module_slots/module_slot_i.h
-HEADER_FMT = "<IHHII8sIIIHH"
+HEADER_FMT = "<IHHII8sIIIIIHH"
 HEADER_SIZE = struct.calcsize(HEADER_FMT)
 CRC_START = struct.calcsize("<IHHII8s")
 PT_LOAD = 1
@@ -195,7 +195,7 @@ def cmd_stamp(args):
         raise ValueError(f"Raw slot binary too small ({len(raw)} B)")
 
     slot_syms, _ = _parse_elf32(args.slot_elf)
-    capacity = slot_syms["__slot_size__"]
+    capacity = slot_syms["__slot_length__"]
     if len(raw) > capacity:
         raise ValueError(f"Slot image {len(raw)} B exceeds slot capacity {capacity} B")
 
@@ -208,11 +208,6 @@ def cmd_stamp(args):
         raise ValueError(f"Unexpected ABI/slot_id: {abi_ver}/{slot_id}")
     if wear != b"\xff" * 8:
         raise ValueError("The wear field must be left erased in the file")
-
-    # The slot is linked against the RAM block of this very firmware
-    fw_syms, _ = _parse_elf32(args.fw_elf)
-    if slot_syms["__slot_ram__"] != fw_syms["module_slot_ram"]:
-        raise ValueError("Slot .data is not at module_slot_ram")
 
     fw_build_id = compute_fw_build_id(args.fw_elf)
     data_offset = slot_syms["__slot_data_offset__"]
@@ -232,6 +227,8 @@ def cmd_stamp(args):
             wear,
             fw_build_id,
             sym_count,
+            slot_syms["__slot_origin__"],
+            slot_syms["__slot_ram__"],
             data_offset,
             data_size,
             bss_size,

@@ -87,26 +87,18 @@ static size_t furi_hal_flash_get_radio_stack_address(void) {
 const void* furi_hal_flash_get_free_end_address(void) {
     size_t sfsa_addr = furi_hal_flash_get_radio_stack_address();
 #ifndef FURI_RAM_EXEC
-    if(sfsa_addr > FURI_HAL_FLASH_MODULE_SLOT_START) {
-        return (const void*)FURI_HAL_FLASH_MODULE_SLOT_START;
+    if(sfsa_addr > FURI_HAL_FLASH_MODULE_SLOT_MAIN_START) {
+        return (const void*)FURI_HAL_FLASH_MODULE_SLOT_MAIN_START;
     }
 #endif
     return (const void*)sfsa_addr;
-}
-
-size_t furi_hal_flash_get_module_slot_start(void) {
-    return FURI_HAL_FLASH_MODULE_SLOT_START;
-}
-
-size_t furi_hal_flash_get_module_slot_size(void) {
-    return FURI_HAL_FLASH_MODULE_SLOT_SIZE;
 }
 
 size_t furi_hal_flash_get_module_slot_journal(void) {
     return FURI_HAL_FLASH_MODULE_SLOT_JOURNAL;
 }
 
-bool furi_hal_flash_module_slot_is_writable(void) {
+bool furi_hal_flash_module_slots_are_writable(void) {
     return FURI_HAL_FLASH_MODULE_SLOT_JOURNAL + FURI_HAL_FLASH_PAGE_SIZE <=
            furi_hal_flash_get_radio_stack_address();
 }

@@ -98,26 +98,49 @@ uint32_t module_slot_wear_total(const ModuleSlotWear* wear) {
  * journal existed, so records only count after this mark. */
 #define MODULE_SLOT_JOURNAL_MAGIC (0x31305257534C4C46ULL) /* "FLLSWR01" */
 
+typedef enum {
+    ModuleSlotMain,
+    ModuleSlotSmall,
+    ModuleSlotCount,
+} ModuleSlotIndex;
+
+typedef struct {
+    size_t address;
+    size_t size;
+} ModuleSlotArea;
+
+#ifndef MODULE_SLOT_AREAS
+#define MODULE_SLOT_AREAS                                                               \
+    {{FURI_HAL_FLASH_MODULE_SLOT_MAIN_START, FURI_HAL_FLASH_MODULE_SLOT_MAIN_SIZE},     \
+     {FURI_HAL_FLASH_MODULE_SLOT_SMALL_START, FURI_HAL_FLASH_MODULE_SLOT_SMALL_SIZE}}
+#endif
+
+static const ModuleSlotArea module_slot_areas[ModuleSlotCount] = MODULE_SLOT_AREAS;
+
 typedef struct {
     const char* filename;
     const char* label;
-} ModuleSlotDescriptor;
+    ModuleSlotIndex slot;
+} ModuleSlotLibrary;
 
-static const ModuleSlotDescriptor module_slot_descriptors[] = {
-    [ModuleSlotIdLfRfid] = {MODULE_SLOT_DIR "/lfrfid.slot", "125 kHz RFID"},
-    [ModuleSlotIdNfc] = {MODULE_SLOT_DIR "/nfc.slot", "NFC"},
-    [ModuleSlotIdSubGhz] = {MODULE_SLOT_DIR "/subghz.slot", "Sub-GHz"},
+static const ModuleSlotLibrary module_slot_libraries[] = {
+    [ModuleSlotIdLfRfid] = {MODULE_SLOT_DIR "/lfrfid.slot", "125 kHz RFID", ModuleSlotSmall},
+    [ModuleSlotIdNfc] = {MODULE_SLOT_DIR "/nfc.slot", "NFC", ModuleSlotMain},
+    [ModuleSlotIdSubGhz] = {MODULE_SLOT_DIR "/subghz.slot", "Sub-GHz", ModuleSlotMain},
 };
 
-/* .data and .bss of the resident library. Slot images are linked against its address. */
-uint32_t module_slot_ram[MODULE_SLOT_RAM_SIZE / sizeof(uint32_t)] __attribute__((used));
+/* .data and .bss of the resident libraries. Slot images are linked against its address. */
+uint32_t module_slot_ram[ModuleSlotCount][MODULE_SLOT_RAM_SIZE / sizeof(uint32_t)]
+    __attribute__((used));
 
 static struct {
     FuriMutex* mutex;
-    ModuleSlotId verified; /* Checked since boot: safe to run */
+    struct {
+        ModuleSlotId verified; /* Checked since boot: safe to run */
+        uint32_t users;
+    } slots[ModuleSlotCount];
     ModuleSlotId failed; /* Do not try this one again while the same ELF file loads */
     ModuleSlotError error;
-    uint32_t users;
     uint32_t fw_build_id;
 } module_slot;
 
@@ -144,7 +167,7 @@ static void module_slot_unlock(void) {
 /********************************** Wear journal **********************************/
 
 /* The journal is one flash page of its own. Every load appends one ModuleSlotWear, so the
- * page is erased once in 511 loads. The slot header holds a copy, which covers a power
+ * page is erased once in 511 loads. The slot headers hold a copy, which covers a power
  * loss between erasing the full page and writing the first record again. */
 
 /* Reading a double word that lost power while it was programmed can raise an NMI, so
@@ -175,12 +198,14 @@ static size_t module_slot_journal_read(ModuleSlotWear* wear) {
     memset(wear, 0, sizeof(*wear));
 
     /* A copy in a slot that belongs to an older firmware build still counts */
-    const size_t slot_base = furi_hal_flash_get_module_slot_start();
     uint64_t dword = 0;
-    if(module_slot_read_dword(slot_base, &dword) && (uint32_t)dword == MODULE_SLOT_MAGIC &&
-       (uint16_t)(dword >> 32) == MODULE_SLOT_ABI_VERSION &&
-       module_slot_read_dword(slot_base + offsetof(ModuleSlotHeader, wear), &dword)) {
-        module_slot_wear_merge(wear, dword);
+    for(size_t i = 0; i < ModuleSlotCount; i++) {
+        const size_t slot_base = module_slot_areas[i].address;
+        if(module_slot_read_dword(slot_base, &dword) && (uint32_t)dword == MODULE_SLOT_MAGIC &&
+           (uint16_t)(dword >> 32) == MODULE_SLOT_ABI_VERSION &&
+           module_slot_read_dword(slot_base + offsetof(ModuleSlotHeader, wear), &dword)) {
+            module_slot_wear_merge(wear, dword);
+        }
     }
 
     const size_t page = furi_hal_flash_get_module_slot_journal();
@@ -221,15 +246,29 @@ static uint64_t module_slot_journal_append(size_t next, ModuleSlotWear* wear) {
 
 /************************************* Loading *************************************/
 
+/* Erase cycles of the most used page of a slot: the first one, every image covers it */
+static uint32_t module_slot_cycles(const ModuleSlotWear* wear, ModuleSlotIndex slot) {
+    uint32_t cycles = 0;
+    for(size_t id = ModuleSlotIdNone + 1; id < ModuleSlotIdCount; id++) {
+        if(module_slot_libraries[id].slot == slot) cycles += wear->loads[id - 1];
+    }
+    return cycles;
+}
+
+static bool module_slot_header_fits(const ModuleSlotHeader* hdr, ModuleSlotId slot_id) {
+    const ModuleSlotIndex slot = module_slot_libraries[slot_id].slot;
+    return module_slot_header_is_valid(
+               hdr, slot_id, module_slot.fw_build_id, module_slot_areas[slot].size) &&
+           hdr->load_address == (uint32_t)module_slot_areas[slot].address &&
+           hdr->ram_address == (uint32_t)(size_t)module_slot_ram[slot];
+}
+
 static bool module_slot_flash_matches(ModuleSlotId slot_id) {
-    const size_t slot_base = furi_hal_flash_get_module_slot_start();
+    const size_t slot_base = module_slot_areas[module_slot_libraries[slot_id].slot].address;
     if(!furi_hal_flash_probe(slot_base, sizeof(ModuleSlotHeader))) return false;
 
     const ModuleSlotHeader* hdr = (const ModuleSlotHeader*)slot_base;
-    if(!module_slot_header_is_valid(
-           hdr, slot_id, module_slot.fw_build_id, furi_hal_flash_get_module_slot_size())) {
-        return false;
-    }
+    if(!module_slot_header_fits(hdr, slot_id)) return false;
     if(!furi_hal_flash_probe(slot_base, hdr->image_size)) return false;
 
     return crc32_calc_buffer(
@@ -267,11 +306,11 @@ static bool module_slot_verify_file(File* file, const ModuleSlotHeader* hdr, uin
  * all 0xFF are skipped: the page was just erased. */
 static bool module_slot_program_page(
     File* file,
+    size_t slot_base,
     size_t offset,
     size_t image_size,
     size_t skip,
     uint8_t* chunk) {
-    const size_t slot_base = furi_hal_flash_get_module_slot_start();
     const size_t end = MIN(offset + furi_hal_flash_get_page_size(), image_size);
 
     if(!storage_file_seek(file, offset, true)) return false;
@@ -314,20 +353,20 @@ static bool module_slot_erase_page(size_t address) {
 static ModuleSlotError module_slot_program(
     File* file,
     const ModuleSlotHeader* hdr,
+    size_t slot_base,
     uint64_t wear_dword,
     uint8_t* chunk) {
-    const size_t slot_base = furi_hal_flash_get_module_slot_start();
     const size_t page_size = furi_hal_flash_get_page_size();
 
     if(!module_slot_erase_page(slot_base)) return ModuleSlotErrorFlash;
     for(size_t offset = page_size; offset < hdr->image_size; offset += page_size) {
         if(!module_slot_erase_page(slot_base + offset)) return ModuleSlotErrorFlash;
-        if(!module_slot_program_page(file, offset, hdr->image_size, 0, chunk)) {
+        if(!module_slot_program_page(file, slot_base, offset, hdr->image_size, 0, chunk)) {
             return ModuleSlotErrorBadFile;
         }
     }
 
-    if(!module_slot_program_page(file, 0, hdr->image_size, sizeof(uint64_t), chunk)) {
+    if(!module_slot_program_page(file, slot_base, 0, hdr->image_size, sizeof(uint64_t), chunk)) {
         return ModuleSlotErrorBadFile;
     }
     furi_hal_flash_write_dword(slot_base + offsetof(ModuleSlotHeader, wear), wear_dword);
@@ -361,28 +400,26 @@ static void module_slot_hide_banner(Gui* gui) {
 
 static ModuleSlotError
     module_slot_load(Storage* storage, File* file, ModuleSlotId slot_id, uint8_t* chunk) {
-    const ModuleSlotDescriptor* desc = &module_slot_descriptors[slot_id];
+    const ModuleSlotLibrary* library = &module_slot_libraries[slot_id];
+    const size_t slot_base = module_slot_areas[library->slot].address;
     const uint32_t start_tick = furi_get_tick();
     const bool resident = module_slot_flash_matches(slot_id);
 
     ModuleSlotHeader hdr;
     ModuleSlotError error = ModuleSlotErrorNone;
-    if(!storage_file_open(file, desc->filename, FSAM_READ, FSOM_OPEN_EXISTING)) {
+    if(!storage_file_open(file, library->filename, FSAM_READ, FSOM_OPEN_EXISTING)) {
         error = ModuleSlotErrorNoFile;
     } else if(
         storage_file_read(file, &hdr, sizeof(hdr)) != sizeof(hdr) ||
         storage_file_size(file) != hdr.image_size ||
-        !module_slot_header_is_valid(
-            &hdr, slot_id, module_slot.fw_build_id, furi_hal_flash_get_module_slot_size()) ||
-        !module_slot_wear_is_blank(&hdr.wear)) {
+        !module_slot_header_fits(&hdr, slot_id) || !module_slot_wear_is_blank(&hdr.wear)) {
         error = ModuleSlotErrorBadFile;
     }
 
     if(resident) {
         /* The copy in flash works without the file. When the file is there and differs, the
          * library was rebuilt for a firmware that is otherwise the same: take the new one. */
-        const ModuleSlotHeader* flash_hdr =
-            (const ModuleSlotHeader*)furi_hal_flash_get_module_slot_start();
+        const ModuleSlotHeader* flash_hdr = (const ModuleSlotHeader*)slot_base;
         if(error != ModuleSlotErrorNone || hdr.payload_crc32 == flash_hdr->payload_crc32) {
             return ModuleSlotErrorNone;
         }
@@ -391,7 +428,7 @@ static ModuleSlotError
     if(error != ModuleSlotErrorNone) return error;
     ModuleSlotWear wear;
     const size_t next_record = module_slot_journal_read(&wear);
-    const uint32_t cycles = module_slot_wear_total(&wear);
+    const uint32_t cycles = module_slot_cycles(&wear, library->slot);
     if(cycles >= furi_hal_flash_get_cycles_count() &&
        !storage_file_exists(storage, MODULE_SLOT_IGNORE_WEAR_PATH)) {
         return resident ? ModuleSlotErrorNone : ModuleSlotErrorWorn;
@@ -402,11 +439,11 @@ static ModuleSlotError
         return resident ? ModuleSlotErrorNone : ModuleSlotErrorBadFile;
     }
 
-    Gui* gui = module_slot_show_banner(desc->label);
-    module_slot.verified = ModuleSlotIdNone;
+    Gui* gui = module_slot_show_banner(library->label);
+    module_slot.slots[library->slot].verified = ModuleSlotIdNone;
     if(wear.loads[slot_id - 1] < UINT16_MAX) wear.loads[slot_id - 1]++;
     const uint64_t wear_dword = module_slot_journal_append(next_record, &wear);
-    error = module_slot_program(file, &hdr, wear_dword, chunk);
+    error = module_slot_program(file, &hdr, slot_base, wear_dword, chunk);
     if(error == ModuleSlotErrorNone && !module_slot_flash_matches(slot_id)) {
         error = ModuleSlotErrorFlash;
     }
@@ -416,24 +453,25 @@ static ModuleSlotError
         FURI_LOG_I(
             TAG,
             "Loaded %s (%lu B) in %lums, load %lu of %zu",
-            desc->label,
+            library->label,
             hdr.image_size,
             furi_get_tick() - start_tick,
-            module_slot_wear_total(&wear),
+            cycles + 1U,
             furi_hal_flash_get_cycles_count());
     }
     return error;
 }
 
 static bool module_slot_ensure_loaded(ModuleSlotId slot_id) {
-    if(module_slot.verified == slot_id) return true;
+    const ModuleSlotIndex slot = module_slot_libraries[slot_id].slot;
+    if(module_slot.slots[slot].verified == slot_id) return true;
     if(module_slot.failed == slot_id) return false;
 
     ModuleSlotError error = ModuleSlotErrorFlash;
-    if(module_slot.users) {
+    if(module_slot.slots[slot].users) {
         error = ModuleSlotErrorInUse;
     } else if(
-        furi_hal_flash_module_slot_is_writable() &&
+        furi_hal_flash_module_slots_are_writable() &&
         memmgr_heap_get_max_free_block() > MODULE_SLOT_CHUNK * 2U) {
         Storage* storage = furi_record_open(RECORD_STORAGE);
         File* file = storage_file_alloc(storage);
@@ -445,10 +483,10 @@ static bool module_slot_ensure_loaded(ModuleSlotId slot_id) {
     }
 
     if(error == ModuleSlotErrorNone) {
-        module_slot.verified = slot_id;
+        module_slot.slots[slot].verified = slot_id;
         return true;
     }
-    FURI_LOG_E(TAG, "%s: error %d", module_slot_descriptors[slot_id].label, error);
+    FURI_LOG_E(TAG, "%s: error %d", module_slot_libraries[slot_id].label, error);
     module_slot.failed = slot_id;
     module_slot.error = error;
     return false;
@@ -471,7 +509,7 @@ bool module_slot_resolve(
     }
     bool ok = module_slot_ensure_loaded(slot_id);
     if(ok) {
-        const size_t slot_base = furi_hal_flash_get_module_slot_start();
+        const size_t slot_base = module_slot_areas[module_slot_libraries[slot_id].slot].address;
         const ModuleSlotHeader* hdr = (const ModuleSlotHeader*)slot_base;
         ok = module_slot_find_symbol(
             (const struct sym_entry*)(slot_base + sizeof(ModuleSlotHeader)),
@@ -485,26 +523,39 @@ bool module_slot_resolve(
 
 /************************************** Users **************************************/
 
-bool module_slot_contains(Elf32_Addr address) {
-    const size_t slot_base = furi_hal_flash_get_module_slot_start();
-    return address >= slot_base && address < slot_base + furi_hal_flash_get_module_slot_size();
+uint8_t module_slot_of_address(Elf32_Addr address) {
+    for(size_t i = 0; i < ModuleSlotCount; i++) {
+        if(address - (uint32_t)module_slot_areas[i].address < module_slot_areas[i].size) {
+            return 1U << i;
+        }
+    }
+    return 0;
 }
 
-void module_slot_acquire(void) {
+void module_slot_acquire(uint8_t slot_bits) {
     module_slot_lock();
-    if(module_slot.users++ == 0 && module_slot.verified != ModuleSlotIdNone) {
-        const size_t slot_base = furi_hal_flash_get_module_slot_start();
-        const ModuleSlotHeader* hdr = (const ModuleSlotHeader*)slot_base;
-        memset(module_slot_ram, 0, sizeof(module_slot_ram));
-        memcpy(module_slot_ram, (const void*)(slot_base + hdr->data_offset), hdr->data_size);
+    for(size_t i = 0; i < ModuleSlotCount; i++) {
+        if(!(slot_bits & (1U << i))) continue;
+        if(module_slot.slots[i].users++ == 0 &&
+           module_slot.slots[i].verified != ModuleSlotIdNone) {
+            const size_t slot_base = module_slot_areas[i].address;
+            const ModuleSlotHeader* hdr = (const ModuleSlotHeader*)slot_base;
+            memset(module_slot_ram[i], 0, sizeof(module_slot_ram[i]));
+            memcpy(
+                module_slot_ram[i], (const void*)(slot_base + hdr->data_offset), hdr->data_size);
+        }
     }
     module_slot_unlock();
 }
 
-void module_slot_release(void) {
+void module_slot_release(uint8_t slot_bits) {
+    if(!slot_bits) return;
     module_slot_lock();
-    furi_check(module_slot.users > 0);
-    module_slot.users--;
+    for(size_t i = 0; i < ModuleSlotCount; i++) {
+        if(!(slot_bits & (1U << i))) continue;
+        furi_check(module_slot.slots[i].users > 0);
+        module_slot.slots[i].users--;
+    }
     module_slot_unlock();
 }
 
@@ -527,7 +578,7 @@ bool module_slot_get_error(const char** title, const char** text) {
         break;
     case ModuleSlotErrorInUse:
         *title = "Library In Use";
-        *text = "Only one of NFC, Sub-GHz\nand RFID can run at a time";
+        *text = "NFC and Sub-GHz can't\nrun at the same time";
         break;
     case ModuleSlotErrorWorn:
         *title = "Flash Wear Limit";
@@ -559,15 +610,17 @@ bool module_slot_resolve(
     return false;
 }
 
-bool module_slot_contains(Elf32_Addr address) {
+uint8_t module_slot_of_address(Elf32_Addr address) {
     (void)address;
-    return false;
+    return 0;
 }
 
-void module_slot_acquire(void) {
+void module_slot_acquire(uint8_t slot_bits) {
+    (void)slot_bits;
 }
 
-void module_slot_release(void) {
+void module_slot_release(uint8_t slot_bits) {
+    (void)slot_bits;
 }
 
 void module_slot_clear_error(void) {

@@ -16,8 +16,8 @@ extern "C" {
 /** Slot binary ABI version */
 #define MODULE_SLOT_ABI_VERSION (2U)
 
-/** Resident RAM set aside for the .data and .bss of whichever library is in the slot.
- *  The slot linker script places both sections at `module_slot_ram`. */
+/** Resident RAM set aside for the .data and .bss of the library in each slot. The slot
+ *  linker script places both sections in `module_slot_ram`. */
 #define MODULE_SLOT_RAM_SIZE (64U)
 
 /** Logical module slot identifiers */
@@ -57,12 +57,14 @@ typedef struct {
     /* Covered by payload_crc32 from here on */
     uint32_t fw_build_id;
     uint32_t symbol_count;
+    uint32_t load_address; /**< Where the image was linked to run */
+    uint32_t ram_address; /**< Where its .data and .bss are */
     uint32_t data_offset; /**< Offset of the .data initializers in the image */
     uint16_t data_size;
     uint16_t bss_size;
 } ModuleSlotHeader;
 
-_Static_assert(sizeof(ModuleSlotHeader) == 40, "ModuleSlotHeader size must be 40 bytes");
+_Static_assert(sizeof(ModuleSlotHeader) == 48, "ModuleSlotHeader size must be 48 bytes");
 
 #define MODULE_SLOT_CRC_START (offsetof(ModuleSlotHeader, fw_build_id))
 
@@ -100,7 +102,7 @@ void module_slot_wear_seal(ModuleSlotWear* wear);
 /** Check a wear record that was read back from flash */
 bool module_slot_wear_is_valid(const ModuleSlotWear* wear);
 
-/** Erase cycles of the most used page (the first one: every image covers it) */
+/** Number of loads of all libraries together */
 uint32_t module_slot_wear_total(const ModuleSlotWear* wear);
 
 /**
@@ -117,17 +119,17 @@ bool module_slot_resolve(
     const void* api_table_begin,
     const void* api_table_end);
 
-/** Whether an address returned by the resolver points into the slot */
-bool module_slot_contains(Elf32_Addr address);
+/** Which slot an address returned by the resolver points into, as a bit. 0 for none. */
+uint8_t module_slot_of_address(Elf32_Addr address);
 
 /**
- * @brief Keep the resident library in place until module_slot_release().
+ * @brief Keep the libraries in these slots in place until module_slot_release().
  *
- * Every ELF file that links to a slotted library holds one of these while it is loaded.
- * The first holder also gets the library's .data and .bss set to their initial values.
+ * Every ELF file that links to a slotted library holds its slot while it is loaded. The
+ * first holder also gets the library's .data and .bss set to their initial values.
  */
-void module_slot_acquire(void);
-void module_slot_release(void);
+void module_slot_acquire(uint8_t slot_bits);
+void module_slot_release(uint8_t slot_bits);
 
 /** Forget the last error. Called when an ELF file starts to load. */
 void module_slot_clear_error(void);

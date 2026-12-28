@@ -202,12 +202,13 @@ static ELFSection* elf_section_of(ELFFile* elf, int index) {
 static bool elf_resolve_import(ELFFile* elf, uint32_t hash, Elf32_Addr* address) {
     const ElfApiInterface* api = elf->api_interface;
     if(!api->resolver_callback(api, hash, address)) return false;
-    if(elf->slot_acquired || !module_slot_contains(*address)) return true;
+    const uint8_t slot = module_slot_of_address(*address) & ~elf->slots_acquired;
+    if(!slot) return true;
 
-    // First import from a library in the module slot: keep that library there for as long
+    // First import from the library in a module slot: keep that library there for as long
     // as this file is loaded. It could have been replaced just before, so resolve again.
-    module_slot_acquire();
-    elf->slot_acquired = true;
+    module_slot_acquire(slot);
+    elf->slots_acquired |= slot;
     return api->resolver_callback(api, hash, address);
 }
 
@@ -987,7 +988,7 @@ ELFFile* elf_file_alloc(Storage* storage, const ElfApiInterface* api_interface) 
     elf->fapassets_span = (ELFSectionSpan){0};
     elf->section_table_scanned = false;
     elf->init_array_called = false;
-    elf->slot_acquired = false;
+    elf->slots_acquired = 0;
     return elf;
 }
 
@@ -1025,7 +1026,7 @@ void elf_file_free(ELFFile* elf) {
         free(elf->debug_link_info.debug_link);
     }
 
-    if(elf->slot_acquired) module_slot_release();
+    module_slot_release(elf->slots_acquired);
 
     elf_file_maybe_release_fd(elf);
     free(elf);

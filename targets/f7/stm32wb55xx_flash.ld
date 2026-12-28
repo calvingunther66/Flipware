@@ -117,10 +117,12 @@ SECTIONS {
         . = ORIGIN(FLASH) + LENGTH(FLASH);
     } >FLASH
 
-    /* Module slot (32 x 4 KiB pages) and the page that counts its erase cycles, below the
-     * radio stack at 0x080D7000. Keep in step with furi_hal_flash_i.h and module_slot.ld */
-    __module_slot_start__ = 0x080B6000;
-    __module_slot_end__   = 0x080D6000;
+    /* Module slots (libraries programmed from the SD card) and the page that counts their
+     * erase cycles, below the radio stack at 0x080D7000. Keep in step with
+     * furi_hal_flash_i.h and firmware.scons */
+    __module_slot_start__       = 0x080AC000;
+    __module_slot_small_start__ = 0x080CC000;
+    __module_slot_end__         = 0x080D6000;
     __module_slot_journal_end__ = 0x080D7000;
     ASSERT(__free_flash_start__ <= __module_slot_start__, "Firmware overflows into module slot region")
 

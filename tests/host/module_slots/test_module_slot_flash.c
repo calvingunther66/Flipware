@@ -7,6 +7,27 @@
  *   - a double word that lost power halfway has an ECC error, and is not read without
  *     furi_hal_flash_probe(). Those are poisoned, so AddressSanitizer stops the test.
  * Power is cut at every single flash operation, and the device "rebooted" after it. */
+#include <furi_hal_flash_i.h>
+#include <stdint.h>
+
+#define PAGE        4096U
+#define MAIN_PAGES  (FURI_HAL_FLASH_MODULE_SLOT_MAIN_SIZE / PAGE)
+#define SMALL_PAGES (FURI_HAL_FLASH_MODULE_SLOT_SMALL_SIZE / PAGE)
+#define PAGES       (MAIN_PAGES + SMALL_PAGES + 1U)
+#define DWORDS      (PAGE / 8U)
+
+/* Main slot, small slot, journal: the layout of the device at another address */
+static union {
+    uint8_t bytes[PAGES * PAGE];
+    uint64_t dwords[PAGES * DWORDS];
+} flash __attribute__((aligned(4096)));
+
+#define SMALL_SLOT (MAIN_PAGES * PAGE)
+#define JOURNAL    ((MAIN_PAGES + SMALL_PAGES) * PAGE)
+#define MODULE_SLOT_AREAS                                          \
+    {{(size_t)flash.bytes, FURI_HAL_FLASH_MODULE_SLOT_MAIN_SIZE}, \
+     {(size_t)flash.bytes + SMALL_SLOT, FURI_HAL_FLASH_MODULE_SLOT_SMALL_SIZE}}
+
 #include "../../../lib/flipper_application/module_slots/module_slot.c"
 
 #include <sanitizer/asan_interface.h>
@@ -17,17 +38,8 @@ const char* __asan_default_options(void) {
     return "detect_leaks=0"; /* A power cut leaves its allocations behind */
 }
 
-#define PAGE       4096U
-#define SLOT_PAGES FURI_HAL_FLASH_MODULE_SLOT_PAGES
-#define PAGES      (SLOT_PAGES + 1U)
-#define DWORDS     (PAGE / 8U)
-
 /********************************** Flash model **********************************/
 
-static union {
-    uint8_t bytes[PAGES * PAGE];
-    uint64_t dwords[PAGES * DWORDS];
-} flash __attribute__((aligned(4096)));
 static bool torn[PAGES * DWORDS];
 
 static uint32_t flash_ops;
@@ -49,16 +61,10 @@ static bool lose_power(void) {
     return cut_at && flash_ops == cut_at;
 }
 
-size_t furi_hal_flash_get_module_slot_start(void) {
-    return (size_t)flash.bytes;
-}
-size_t furi_hal_flash_get_module_slot_size(void) {
-    return SLOT_PAGES * PAGE;
-}
 size_t furi_hal_flash_get_module_slot_journal(void) {
-    return (size_t)&flash.bytes[SLOT_PAGES * PAGE];
+    return (size_t)&flash.bytes[JOURNAL];
 }
-bool furi_hal_flash_module_slot_is_writable(void) {
+bool furi_hal_flash_module_slots_are_writable(void) {
     return !radio_stack_overlaps;
 }
 size_t furi_hal_flash_get_page_size(void) {
@@ -254,11 +260,12 @@ bool storage_file_exists(Storage* storage, const char* path) {
 
 static const uint8_t api_table[64] = {1, 2, 3, 4};
 
-#define RFID_SIZE 9001U
-#define NFC_SIZE  (5U * PAGE + 12U)
+#define RFID_SIZE   9001U
+#define SUBGHZ_SIZE 10005U
+#define NFC_SIZE    (5U * PAGE + 12U)
 
 static const char* slot_path(ModuleSlotId id) {
-    return module_slot_descriptors[id].filename;
+    return module_slot_libraries[id].filename;
 }
 
 /* `version` changes the contents, as a rebuilt library would */
@@ -275,6 +282,8 @@ static uint8_t* make_image(ModuleSlotId id, size_t size, uint8_t version) {
         .image_size = (uint32_t)size,
         .fw_build_id = crc32_calc_buffer(0, api_table, sizeof(api_table)),
         .symbol_count = 2,
+        .load_address = (uint32_t)module_slot_areas[module_slot_libraries[id].slot].address,
+        .ram_address = (uint32_t)(size_t)module_slot_ram[module_slot_libraries[id].slot],
         .data_offset = (uint32_t)size - 8U,
         .data_size = 8,
         .bss_size = 16,
@@ -290,7 +299,8 @@ static uint8_t* make_image(ModuleSlotId id, size_t size, uint8_t version) {
 }
 
 static void put_image(ModuleSlotId id, uint8_t version) {
-    size_t size = id == ModuleSlotIdNfc ? NFC_SIZE : RFID_SIZE;
+    const size_t sizes[] = {0, RFID_SIZE, NFC_SIZE, SUBGHZ_SIZE};
+    const size_t size = sizes[id];
     uint8_t* image = make_image(id, size, version);
     card_put(slot_path(id), image, size);
     free(image);
@@ -315,6 +325,7 @@ static void factory_reset(void) {
         if(card[i].path) card_remove(card[i].path);
     put_image(ModuleSlotIdLfRfid, 1);
     put_image(ModuleSlotIdNfc, 1);
+    put_image(ModuleSlotIdSubGhz, 1);
     reboot();
 }
 
@@ -328,7 +339,9 @@ static bool resolve(ModuleSlotId id, uint8_t version) {
     const CardFile* file = card_find(slot_path(id));
     if(file) {
         size_t from = offsetof(ModuleSlotHeader, fw_build_id);
-        assert(memcmp(flash.bytes + from, file->data + from, file->size - from) == 0);
+        const uint8_t* slot =
+            (const uint8_t*)module_slot_areas[module_slot_libraries[id].slot].address;
+        assert(memcmp(slot + from, file->data + from, file->size - from) == 0);
     }
     return true;
 }
@@ -358,11 +371,11 @@ static void test_swaps(void) {
     reboot();
     assert(resolve(ModuleSlotIdNfc, 1) && flash_ops == 0);
 
-    assert(resolve(ModuleSlotIdLfRfid, 1));
+    assert(resolve(ModuleSlotIdSubGhz, 1));
     assert(resolve(ModuleSlotIdNfc, 1));
     ModuleSlotWear wear;
     module_slot_journal_read(&wear);
-    assert(wear.loads[ModuleSlotIdNfc - 1] == 2 && wear.loads[ModuleSlotIdLfRfid - 1] == 1);
+    assert(wear.loads[ModuleSlotIdNfc - 1] == 2 && wear.loads[ModuleSlotIdSubGhz - 1] == 1);
 
     const char *title, *text;
     module_slot_clear_error();
@@ -374,31 +387,69 @@ static void test_users(void) {
     assert(resolve(ModuleSlotIdNfc, 1));
     const uint8_t* data = card_find(slot_path(ModuleSlotIdNfc))->data + NFC_SIZE - 8U;
 
-    module_slot_acquire();
-    assert(memcmp(module_slot_ram, data, 8) == 0);
+    module_slot_acquire(1U << ModuleSlotMain);
+    assert(memcmp(module_slot_ram[0], data, 8) == 0);
     for(size_t i = 2; i < 6; i++)
-        assert(module_slot_ram[i] == 0);
+        assert(module_slot_ram[0][i] == 0);
 
     /* A second user shares the state of the first and does not reset it */
-    module_slot_ram[0] = 42;
-    module_slot_acquire();
-    assert(module_slot_ram[0] == 42);
+    module_slot_ram[0][0] = 42;
+    module_slot_acquire(1U << ModuleSlotMain);
+    assert(module_slot_ram[0][0] == 42);
 
     uint32_t ops = flash_ops;
-    assert(fails(ModuleSlotIdLfRfid) == ModuleSlotErrorInUse);
-    module_slot_release();
-    assert(fails(ModuleSlotIdLfRfid) == ModuleSlotErrorInUse);
+    assert(fails(ModuleSlotIdSubGhz) == ModuleSlotErrorInUse);
+    module_slot_release(1U << ModuleSlotMain);
+    assert(fails(ModuleSlotIdSubGhz) == ModuleSlotErrorInUse);
     assert(flash_ops == ops && resolve(ModuleSlotIdNfc, 1));
 
-    module_slot_release();
+    module_slot_release(1U << ModuleSlotMain);
     module_slot_clear_error();
+    assert(resolve(ModuleSlotIdSubGhz, 1));
+}
+
+/* RFID has a slot of its own: apps that need it next to NFC work */
+static void test_two_slots(void) {
+    factory_reset();
+    assert(resolve(ModuleSlotIdNfc, 1));
+    module_slot_acquire(1U << ModuleSlotMain);
     assert(resolve(ModuleSlotIdLfRfid, 1));
+    module_slot_acquire(1U << ModuleSlotSmall);
+    module_slot_ram[ModuleSlotSmall][0] = 7;
+
+    uint32_t ops = flash_ops;
+    module_slot_release(1U << ModuleSlotMain);
+    assert(resolve(ModuleSlotIdSubGhz, 1) && flash_ops > ops);
+    assert(resolve(ModuleSlotIdLfRfid, 1));
+    module_slot_acquire(1U << ModuleSlotMain);
+    assert(module_slot_ram[ModuleSlotSmall][0] == 7);
+    module_slot_release((1U << ModuleSlotMain) | (1U << ModuleSlotSmall));
+
+    const uint32_t main = (uint32_t)module_slot_areas[ModuleSlotMain].address;
+    assert(module_slot_of_address(main - 1U) == 0);
+    assert(module_slot_of_address(main) == 1);
+    assert(module_slot_of_address(main + SMALL_SLOT - 1U) == 1);
+    assert(module_slot_of_address(main + SMALL_SLOT) == 2);
+    assert(module_slot_of_address(main + JOURNAL) == 0);
+}
+
+/* An image that was linked for another place would run into nowhere */
+static void test_wrong_address(void) {
+    factory_reset();
+    uint8_t* image = make_image(ModuleSlotIdLfRfid, RFID_SIZE, 1);
+    ModuleSlotHeader* hdr = (ModuleSlotHeader*)image;
+    hdr->load_address -= PAGE;
+    hdr->payload_crc32 = crc32_calc_buffer(
+        0, image + MODULE_SLOT_CRC_START, RFID_SIZE - MODULE_SLOT_CRC_START);
+    card_put(slot_path(ModuleSlotIdLfRfid), image, RFID_SIZE);
+    free(image);
+    assert(fails(ModuleSlotIdLfRfid) == ModuleSlotErrorBadFile && flash_ops == 0);
 }
 
 static void test_bad_files(void) {
     factory_reset();
     const char* path = slot_path(ModuleSlotIdNfc);
-    assert(resolve(ModuleSlotIdLfRfid, 1));
+    assert(resolve(ModuleSlotIdSubGhz, 1));
     uint32_t ops = flash_ops;
 
     card_remove(path);
@@ -423,7 +474,7 @@ static void test_bad_files(void) {
     }
 
     /* The library that was there keeps working, nothing was erased for the bad ones */
-    assert(flash_ops == ops && resolve(ModuleSlotIdLfRfid, 1));
+    assert(flash_ops == ops && resolve(ModuleSlotIdSubGhz, 1));
 
     card_put(path, image, NFC_SIZE);
     free(image);
@@ -493,11 +544,11 @@ static void test_power_loss(uint32_t loads_before) {
         cut_at = at;
         bool cut = setjmp(power_cut) != 0;
         if(!cut) {
-            assert(resolve(ModuleSlotIdLfRfid, 1));
+            assert(resolve(ModuleSlotIdSubGhz, 1));
         } else {
             cuts++;
             reboot();
-            assert(resolve(ModuleSlotIdLfRfid, 1));
+            assert(resolve(ModuleSlotIdSubGhz, 1));
             /* A load that did not finish may count, but no load may be forgotten */
             assert(wear_count() >= count + 1U && wear_count() <= count + 2U);
         }
@@ -507,26 +558,29 @@ static void test_power_loss(uint32_t loads_before) {
         assert(resolve(ModuleSlotIdNfc, 1) && flash_ops == 0);
         if(!cut) break;
     }
-    assert(cuts > RFID_SIZE / 16U);
+    assert(cuts > SUBGHZ_SIZE / 16U);
     printf("  %u loads before: recovered from %u power cuts\n", loads_before, cuts);
 }
 
 static void test_wear_limit(void) {
     factory_reset();
     assert(resolve(ModuleSlotIdNfc, 1));
-    ModuleSlotWear wear = {.loads = {4000, 5999, 0}};
+    ModuleSlotWear wear = {.loads = {9000, 4000, 5999}};
     module_slot_journal_append(0, &wear);
-    assert(resolve(ModuleSlotIdLfRfid, 1)); /* Number 10000 */
+    assert(resolve(ModuleSlotIdSubGhz, 1)); /* Number 10000 in this slot */
 
     uint32_t ops = flash_ops;
     assert(fails(ModuleSlotIdNfc) == ModuleSlotErrorWorn);
-    assert(flash_ops == ops && resolve(ModuleSlotIdLfRfid, 1));
-    put_image(ModuleSlotIdLfRfid, 2); /* An update does not take the last library away */
-    module_slot.verified = ModuleSlotIdNone;
+    assert(flash_ops == ops && resolve(ModuleSlotIdSubGhz, 1));
+    put_image(ModuleSlotIdSubGhz, 2); /* An update does not take the last library away */
+    module_slot.slots[ModuleSlotMain].verified = ModuleSlotIdNone;
     Elf32_Addr address;
     assert(module_slot_resolve(
-        ModuleSlotIdLfRfid, 0x11, &address, api_table, api_table + sizeof(api_table)));
+        ModuleSlotIdSubGhz, 0x13, &address, api_table, api_table + sizeof(api_table)));
     assert(flash_ops == ops);
+
+    module_slot_clear_error(); /* The other slot has cycles left */
+    assert(resolve(ModuleSlotIdLfRfid, 1));
 
     card_put(MODULE_SLOT_IGNORE_WEAR_PATH, "", 0);
     module_slot_clear_error();
@@ -556,6 +610,8 @@ static void test_bigger_radio_stack(void) {
 int main(void) {
     test_swaps();
     test_users();
+    test_two_slots();
+    test_wrong_address();
     test_bad_files();
     test_rebuilt_library();
     test_unreadable_flash();

@@ -176,19 +176,14 @@ if env["IS_BASE_FIRMWARE"]:
     fw_artifacts.append(fwenv["LIB_DIST_DIR"].glob("*.a"))
 
     if env.subst("$TARGET_HW") == "7":
-        fwenv.Replace(
-            # Libraries that are programmed into the module slot when an app needs them,
-            # with their ModuleSlotId. See documentation/ModuleSlots.md
-            SLOT_MODULES={"lfrfid": 1, "nfc": 2},
-            # The slot holds one library at a time. Apps that need two get the smaller
-            # one linked into the app itself, and it runs from RAM.
-            SLOT_EMBED_LIBS={
-                "flipper_wedge": ["lfrfid"],
-                "picopass": ["lfrfid"],
-                "quac": ["lfrfid"],
-                "seader": ["lfrfid"],
-            },
-        )
+        # Libraries that are programmed into flash when an app needs them, each with its
+        # ModuleSlotId. See documentation/ModuleSlots.md
+        fwenv.Replace(SLOT_MODULES={"lfrfid": 1, "nfc": 2})
+        # Start and size of the slot that each one runs from, and its part of
+        # module_slot_ram. Same as in furi_hal_flash_i.h
+        slot_main = dict(SLOT_ORIGIN="0x080AC000", SLOT_LENGTH="0x20000", SLOT_RAM_OFFSET="0")
+        slot_small = dict(SLOT_ORIGIN="0x080CC000", SLOT_LENGTH="0xA000", SLOT_RAM_OFFSET="64")
+        fwenv.Replace(SLOT_LAYOUT={"lfrfid": slot_small, "nfc": slot_main})
 
     fwenv.SetDefault(FBT_FAP_DEBUG_ELF_ROOT=fwenv["BUILD_DIR"].Dir(".extapps"))
     fw_extapps = fwenv["FW_EXTAPPS"] = SConscript(
@@ -301,6 +296,7 @@ if env["IS_BASE_FIRMWARE"]:
             [slot_meta_obj, slot_lib, fwelf],
             SLOT_LINKER_SCRIPT=slot_ld,
             SLOT_WRAP_FLAGS=slot_wrap_flags,
+            **fwenv["SLOT_LAYOUT"][slot_name],
         )
         Depends(slot_elf, slot_ld)
         Depends(slot_meta_c, slot_script)

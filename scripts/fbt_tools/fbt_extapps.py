@@ -474,9 +474,10 @@ def prepare_app_metadata(target, source, env):
 
 
 def _check_slot_libraries(app_syms, app_path, env):
-    """The module slot holds one library at a time, so an app can't import from two."""
+    """A module slot holds one library at a time, so an app can't import two that share one."""
     if not (slot_modules := env.get("SLOT_MODULES")):
         return
+    layout = env["SLOT_LAYOUT"]
     csv_path = env["SDK_DEFINITION"].abspath
     needed = {
         group
@@ -484,10 +485,10 @@ def _check_slot_libraries(app_syms, app_path, env):
         if symbol in app_syms
         for group in groups
     }
-    if len(needed) > 1:
+    if len({layout[group]["SLOT_ORIGIN"] for group in needed}) < len(needed):
         raise UserError(
-            f"{app_path} imports from {' and '.join(sorted(needed))}, and only one of them "
-            "fits in the module slot. Add the smaller one to SLOT_EMBED_LIBS in "
+            f"{app_path} imports from {' and '.join(sorted(needed))}, which can't be in "
+            "flash at the same time. Add the smaller one to SLOT_EMBED_LIBS in "
             "firmware.scons, see documentation/ModuleSlots.md"
         )
 
