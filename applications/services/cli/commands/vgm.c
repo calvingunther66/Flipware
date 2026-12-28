@@ -1,4 +1,5 @@
 #include "../cli_main_commands.h"
+#include "vgm_la.h"
 
 #include <furi.h>
 #include <coproc/coproc.h>
@@ -15,7 +16,8 @@ static void coproc_cli_print_usage(void) {
     printf("Usage:\r\n"
            "vgm info\r\n"
            "vgm gpio <pin> <mode <in|out|up|down>|write <0|1>|read|adc|watch>\r\n"
-           "  pin: 16, 17, 21-29 (ADC: 26-29)\r\n");
+           "  pin: 16, 17, 21-29 (ADC: 26-29)\r\n"
+           "vgm la [samples per second] [samples]\r\n");
 }
 
 static void coproc_cli_info(void) {
@@ -222,6 +224,8 @@ static void coproc_cli(PipeSide* pipe, FuriString* args, void* context) {
         coproc_cli_gpio(pipe, args);
     } else if(furi_string_cmp_str(cmd, "info") == 0) {
         coproc_cli_info();
+    } else if(furi_string_cmp_str(cmd, "la") == 0) {
+        coproc_cli_la(pipe, args);
     } else {
         coproc_cli_print_usage();
     }

@@ -134,6 +134,13 @@ export const DOCS = [
     summary: "Video Game Module USB display stream protocol and desktop framing.",
   },
   {
+    file: "VgmBench.md",
+    slug: "vgm-bench",
+    category: "Guides",
+    sidebarLabel: "VGM Bench",
+    summary: "Logic analyzer, scope and signal generator with the Video Game Module.",
+  },
+  {
     file: "HostAuth.md",
     slug: "host-auth",
     category: "Guides",
