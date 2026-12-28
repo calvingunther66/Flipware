@@ -129,9 +129,10 @@ static const ModuleSlotLibrary module_slot_libraries[] = {
     [ModuleSlotIdSubGhz] = {MODULE_SLOT_DIR "/subghz.slot", "Sub-GHz", ModuleSlotMain},
 };
 
-/* .data and .bss of the resident libraries. Slot images are linked against its address. */
+/* .data and .bss of the resident libraries. Slot images are linked against its address, and
+ * module_slot.ld needs it at a multiple of 8. */
 uint32_t module_slot_ram[ModuleSlotCount][MODULE_SLOT_RAM_SIZE / sizeof(uint32_t)]
-    __attribute__((used));
+    __attribute__((used, aligned(8)));
 
 static struct {
     FuriMutex* mutex;
@@ -144,7 +145,7 @@ static struct {
     uint32_t fw_build_id;
 } module_slot;
 
-static void module_slot_lock(void) {
+void module_slot_init(void) {
     if(!module_slot.mutex) {
         FuriMutex* candidate = furi_mutex_alloc(FuriMutexTypeNormal);
         furi_kernel_lock();
@@ -157,6 +158,10 @@ static void module_slot_lock(void) {
             furi_mutex_free(candidate);
         }
     }
+}
+
+static void module_slot_lock(void) {
+    module_slot_init();
     furi_check(furi_mutex_acquire(module_slot.mutex, FuriWaitForever) == FuriStatusOk);
 }
 

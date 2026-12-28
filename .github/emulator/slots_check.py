@@ -28,7 +28,7 @@ from files_check import CRASH, Bench, check, results
 
 FLASH = 0x08000000
 # targets/f7/furi_hal/furi_hal_flash_i.h
-MAIN_SLOT = 0x080AC000 - FLASH
+MAIN_SLOT = 0x080A7000 - FLASH
 SMALL_SLOT = 0x080CC000 - FLASH
 JOURNAL = 0x080D6000 - FLASH
 PAGE = 4096
@@ -216,7 +216,7 @@ def power_loss(b, work):
     else:
         check("the power went away in the middle of a load", False)
         return
-    blank = b.flash(MAIN_SLOT, 128 * 1024).count(b"\xff" * 64)
+    blank = b.flash(MAIN_SLOT, SMALL_SLOT - MAIN_SLOT).count(b"\xff" * 64)
     check(
         "the power went away in the middle of a load: the slot counts as empty",
         True,

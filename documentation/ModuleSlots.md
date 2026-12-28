@@ -8,7 +8,7 @@ stays there, so the next start of the app is as quick as before. Roadmap issue:
 
 | Slot | Address | Size | Library |
 |---|---|---:|---|
-| Main | `0x080AC000` | 128 KiB | NFC (`nfc.slot`) or Sub-GHz (`subghz.slot`) |
+| Main | `0x080A7000` | 148 KiB | NFC (`nfc.slot`) or Sub-GHz (`subghz.slot`) |
 | Small | `0x080CC000` | 40 KiB | 125 kHz RFID (`lfrfid.slot`) |
 | Wear journal | `0x080D6000` | 4 KiB | how often the slots were programmed |
 
@@ -89,6 +89,13 @@ message that says so. Give such an app its own copy of the smaller library with
 `SLOT_EMBED_LIBS` in `firmware.scons`. ESubGHz Chat, Quac! and ULC Relay have one of
 Sub-GHz. It costs RAM while the app runs. `scripts/audit_slot_imports.py` lists the bundled
 apps that use more than one library.
+
+**More source files for a library in a slot:** `SLOT_EXTRA_SOURCES` in `firmware.scons`.
+Sub-GHz uses it for its protocol plugins: the image has all of them, so the app doesn't
+have to load any into RAM. Their list is
+`applications/main/subghz/plugins/slot_registry.c`, and a test checks that it matches the
+bundles. Apps with their own copy of the library (`SLOT_EMBED_LIBS`) don't get these, they
+can still load the bundles from the SD card.
 
 **To move a library into a slot:** add it to `SLOT_MODULES` and `SLOT_LAYOUT` in
 `firmware.scons` and to `module_slot_libraries` in `module_slot.c`, and take it out of

@@ -30,7 +30,7 @@
 #define NICE_FLOR_S_DIR_NAME    EXT_PATH("subghz/assets/nice_flor_s")
 #define ALUTECH_AT_4N_DIR_NAME  EXT_PATH("subghz/assets/alutech_at_4n")
 #define TEST_RANDOM_DIR_NAME    EXT_PATH("unit_tests/subghz/test_random_raw.sub")
-#define TEST_RANDOM_COUNT_PARSE 55
+#define TEST_RANDOM_COUNT_PARSE 326
 #define TEST_TIMEOUT            10000
 
 static SubGhzEnvironment* environment_handler;
@@ -202,7 +202,8 @@ static bool subghz_decoder_test(const char* path, const char* name_decoder) {
     }
 }
 
-// Noise, with the protocols of the firmware only: TEST_RANDOM_COUNT_PARSE is what they make of it
+// Noise, with every protocol of the library in its slot: TEST_RANDOM_COUNT_PARSE is what they
+// make of it
 static bool subghz_decode_random_test(const char* path) {
     subghz_test_decoder_count = 0;
     subghz_test_receiver_and_bundle_free();
@@ -1058,7 +1059,10 @@ static SubGhzTestPluginSet* subghz_test_plugin_set_alloc(void) {
 
     size_t count = subghz_protocol_registry_count(&subghz_protocol_registry);
     const SubGhzProtocolPlugin* plugins[SUBGHZ_TEST_PLUGIN_COUNT] = {0};
-    for(size_t i = 0; i < SUBGHZ_TEST_PLUGIN_COUNT; i++) {
+    // The library in the module slot has them all, then there is nothing to load
+    const bool built_in =
+        subghz_protocol_registry_get_by_name(&subghz_protocol_registry, "Bresser-3CH") != NULL;
+    for(size_t i = 0; i < SUBGHZ_TEST_PLUGIN_COUNT && !built_in; i++) {
         plugins[i] = subghz_test_bundle_load(&set->managers[i], subghz_test_plugin_files[i]);
         if(plugins[i]) count += plugins[i]->count;
     }
@@ -1090,7 +1094,7 @@ static void subghz_test_plugin_set_free(SubGhzTestPluginSet* set) {
     subghz_receiver_free(set->receiver);
     subghz_environment_free(set->environment);
     for(size_t i = 0; i < SUBGHZ_TEST_PLUGIN_COUNT; i++) {
-        plugin_manager_free(set->managers[i]);
+        if(set->managers[i]) plugin_manager_free(set->managers[i]);
     }
     free(set->items);
     free(set);

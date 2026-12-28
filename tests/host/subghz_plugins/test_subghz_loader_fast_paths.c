@@ -939,12 +939,68 @@ static void test_built_in_bundles_are_not_loaded(void) {
     mock.dir_entries[1] = "subghz_plugin_ws1.fal";
     mock.dir_entry_count = 2;
     SubGhzEnvironment* env = subghz_environment_alloc();
-    assert(!subghz_environment_load_plugins(env));
-    assert(mock.plugin_load_count == 1);
+    assert(subghz_environment_load_plugins(env));
+    assert(mock.plugin_load_count == 0);
     assert(subghz_environment_get_protocol_registry(env) == &subghz_protocol_registry);
     subghz_environment_free(env);
 
     builtin_items[2] = &proto_keeloq;
+}
+
+static bool registry_has(SubGhzPlugins* plugins, const char* name) {
+    return subghz_protocol_registry_get_by_name(subghz_plugins_get_registry(plugins), name) !=
+           NULL;
+}
+
+/* They still follow the modulation and the Protocol Plugins switches, without the SD card or
+ * a limit on memory. */
+static void test_built_in_bundles_follow_the_settings(void) {
+    mock_reset_all();
+    mock.free_heap = 4 * 1024;
+    mock.max_free_block = 4 * 1024;
+    static const SubGhzProtocol princeton = {
+        .name = "Princeton", .type = SubGhzProtocolTypeStatic};
+    static const SubGhzProtocol pocsag = {.name = "POCSAG", .type = SubGhzProtocolTypeStatic};
+    static const SubGhzProtocol* items[] = {&pocsag, &princeton, &proto_raw};
+    static const SubGhzProtocolRegistry base = {.items = items, .size = COUNT_OF(items)};
+    SubGhzPlugins* plugins = subghz_plugins_alloc(&base);
+    size_t remotes1 = SIZE_MAX;
+    size_t pager = SIZE_MAX;
+    for(size_t i = 0; i < subghz_plugins_bundle_count(); i++) {
+        if(strcmp(subghz_plugins_get_bundle_id(i), "remotes1") == 0) remotes1 = i;
+        if(strcmp(subghz_plugins_get_bundle_id(i), "pager") == 0) pager = i;
+    }
+    assert(remotes1 != SIZE_MAX && pager != SIZE_MAX);
+
+    assert(registry_has(plugins, "RAW"));
+    assert(!registry_has(plugins, "Princeton") && !registry_has(plugins, "POCSAG"));
+
+    assert(subghz_plugins_select(plugins, SubGhzPluginsModulationAM, 433920000));
+    assert(registry_has(plugins, "RAW"));
+    assert(registry_has(plugins, "Princeton") && !registry_has(plugins, "POCSAG"));
+    assert(subghz_plugins_get_bundle_status(plugins, remotes1) == SubGhzPluginStatusLoaded);
+    assert(subghz_plugins_get_bundle_status(plugins, pager) == SubGhzPluginStatusIdle);
+    /* It has its encoders already */
+    assert(!subghz_plugins_protocol_needs_load(plugins, "Princeton", true));
+    assert(!subghz_plugins_select(plugins, SubGhzPluginsModulationAM, 433920000));
+
+    assert(subghz_plugins_select(plugins, SubGhzPluginsModulationFM, 433920000));
+    assert(!registry_has(plugins, "Princeton") && registry_has(plugins, "POCSAG"));
+
+    /* Switched off, but a file still opens */
+    subghz_plugins_set_bundle_disabled(plugins, remotes1, true);
+    subghz_plugins_apply_disabled_changes(plugins, UINT32_C(1) << remotes1);
+    subghz_plugins_select(plugins, SubGhzPluginsModulationAM, 433920000);
+    assert(!registry_has(plugins, "Princeton"));
+    assert(subghz_plugins_get_bundle_status(plugins, remotes1) == SubGhzPluginStatusDisabled);
+    assert(subghz_plugins_ensure_protocol(plugins, "Princeton", true));
+    assert(registry_has(plugins, "Princeton"));
+    subghz_plugins_unpin(plugins);
+    subghz_plugins_select(plugins, SubGhzPluginsModulationAM, 433920000);
+    assert(!registry_has(plugins, "Princeton"));
+
+    assert(mock.plugin_load_count == 0);
+    subghz_plugins_free(plugins);
 }
 
 static void test_environment_load_plugins_populated_skips_fap_preload(void) {
@@ -1326,6 +1382,7 @@ int main(void) {
     test_tx_only_builtin_and_plugin_on_demand();
     test_receive_only_files_and_band_order();
     test_built_in_bundles_are_not_loaded();
+    test_built_in_bundles_follow_the_settings();
     test_environment_load_plugins_populated_skips_fap_preload();
     test_environment_load_plugins_missing_or_empty_dir_extracts_assets();
     test_plugin_skip_reasons_and_disabled_persistence();

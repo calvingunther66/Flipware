@@ -78,7 +78,7 @@ def generate(env):
                             "-Wl,-Map=${TARGET}.map",
                             "-T",
                             "${SLOT_LINKER_SCRIPT}",
-                            "-Wl,--just-symbols=${SOURCES[2]}",
+                            "-Wl,--just-symbols=${SOURCES[1]}",
                             "-Wl,--defsym=__slot_origin__=${SLOT_ORIGIN}",
                             "-Wl,--defsym=__slot_length__=${SLOT_LENGTH}",
                             "-Wl,--defsym=__slot_ram_offset__=${SLOT_RAM_OFFSET}",
@@ -86,7 +86,7 @@ def generate(env):
                             "-o",
                             "${TARGET}",
                             "${SOURCES[0]}",
-                            "${SOURCES[1]}",
+                            "${SOURCES[2:]}",
                         ]
                     ],
                     "${SLOTLINKCOMSTR}",
