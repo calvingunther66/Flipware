@@ -182,6 +182,16 @@ SubGhzTx furi_hal_subghz_check_tx(uint32_t value);
  */
 bool furi_hal_subghz_is_tx_allowed(uint32_t value);
 
+/** Check if the user allowed frequencies outside the range that the radio is specified for
+ * @return    true if allowed
+ */
+bool furi_hal_subghz_get_extended_range(void);
+
+/** Check if the user turned off the frequency limits of the region
+ * @return    true if turned off
+ */
+bool furi_hal_subghz_get_bypass_region(void);
+
 /** Get the current rolling protocols counter ++/-- value
  * @return    int32_t current value
  */

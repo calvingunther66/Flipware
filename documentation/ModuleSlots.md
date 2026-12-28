@@ -8,7 +8,7 @@ stays there, so the next start of the app is as quick as before. Roadmap issue:
 
 | Slot | Address | Size | Library |
 |---|---|---:|---|
-| Main | `0x080AC000` | 128 KiB | NFC (`nfc.slot`) |
+| Main | `0x080AC000` | 128 KiB | NFC (`nfc.slot`) or Sub-GHz (`subghz.slot`) |
 | Small | `0x080CC000` | 40 KiB | 125 kHz RFID (`lfrfid.slot`) |
 | Wear journal | `0x080D6000` | 4 KiB | how often the slots were programmed |
 
@@ -17,9 +17,10 @@ Picopass, Seader, Flipper Wedge and Quac! use it together with NFC.
 
 ## What you see
 
-The first time you open NFC or 125 kHz RFID after a firmware update, the screen shows
-"Loading NFC library..." for a moment. After that the library is there, also after a
-reboot. If it can't be loaded, the app doesn't open and a message says why. The rest of
+NFC and Sub-GHz take turns in the main slot. When you open one after you used the other,
+the screen shows "Loading NFC library..." or "Loading Sub-GHz library..." for a moment.
+While you stay with one of them nothing is loaded, also after a reboot. 125 kHz RFID is
+loaded once after a firmware update. If a library can't be loaded, the app doesn't open and a message says why. The rest of
 the firmware keeps working.
 
 | Message | Meaning | What to do |
@@ -52,7 +53,8 @@ function from a library that isn't resident:
 6. **Read it back** and compare the CRC.
 
 An app holds its slots from its first import until it is closed, so a library can't be
-replaced while its code runs.
+replaced while its code runs. With an NFC app open, the `subghz` command on the USB CLI
+answers "Library In Use", and the other way around.
 
 Two rules for the flash code that an emulator doesn't show:
 
@@ -84,7 +86,8 @@ reference. Move the caller into a plugin (`.fal`) or an app.
 
 **Apps that use two libraries of the same slot** can't work, and the build stops with a
 message that says so. Give such an app its own copy of the smaller library with
-`SLOT_EMBED_LIBS` in `firmware.scons`. `scripts/audit_slot_imports.py` lists the bundled
+`SLOT_EMBED_LIBS` in `firmware.scons`. ESubGHz Chat, Quac! and ULC Relay have one of
+Sub-GHz. It costs RAM while the app runs. `scripts/audit_slot_imports.py` lists the bundled
 apps that use more than one library.
 
 **To move a library into a slot:** add it to `SLOT_MODULES` and `SLOT_LAYOUT` in

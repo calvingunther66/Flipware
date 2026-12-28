@@ -111,3 +111,48 @@ App(
     requires=["gui"],
     sources=["modules/menu_styles/menu_style_coverflow.c"],
 )
+
+App(
+    appid="menu_style_grid",
+    targets=["f7"],
+    apptype=FlipperAppType.PLUGIN,
+    entry_point="menu_style_grid_ep",
+    requires=["gui"],
+    sources=["modules/menu_styles/menu_style_grid.c"],
+)
+
+App(
+    appid="menu_style_macintosh",
+    targets=["f7"],
+    apptype=FlipperAppType.PLUGIN,
+    entry_point="menu_style_macintosh_ep",
+    requires=["gui"],
+    sources=["modules/menu_styles/menu_style_macintosh.c"],
+)
+
+App(
+    appid="menu_style_3d",
+    targets=["f7"],
+    apptype=FlipperAppType.PLUGIN,
+    entry_point="menu_style_3d_ep",
+    requires=["gui"],
+    sources=["modules/menu_styles/menu_style_3d.c"],
+)
+
+App(
+    appid="menu_style_terminal",
+    targets=["f7"],
+    apptype=FlipperAppType.PLUGIN,
+    entry_point="menu_style_terminal_ep",
+    requires=["gui"],
+    sources=["modules/menu_styles/menu_style_terminal.c"],
+)
+
+App(
+    appid="menu_style_eurocorp",
+    targets=["f7"],
+    apptype=FlipperAppType.PLUGIN,
+    entry_point="menu_style_eurocorp_ep",
+    requires=["gui"],
+    sources=["modules/menu_styles/menu_style_eurocorp.c"],
+)

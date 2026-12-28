@@ -60,6 +60,7 @@ tag with no section of its own fails the release job.
 - Sub-GHz: `subghz decode_raw` on the USB CLI no longer reboots the Flipper with "out of memory" (#214)
 
 ### Updated
+- Sub-GHz: the Sub-GHz library is now loaded into internal flash when it is first needed and shares that place with NFC, which frees about 61 KB of flash. Going from an NFC app to a Sub-GHz app or back shows a short loading screen (#691)
 - Sub-GHz: the app and its bundles are built without long calls, which leaves about 4 KB more RAM while the app is open (#687)
 - Build: every pull request now runs two more emulator checks, `ram` (free heap in the big apps and Sub-GHz Read with a phone connected) and `subghz` (Read decodes recorded remotes and sends one back) (#687)
 - NFC: the NFC library is now loaded from the SD card into internal flash when it is first needed, like 125 kHz RFID, which frees flash for new features. Loads survive a power loss, are counted against flash wear, and an app says why its library can't be loaded (#686)
@@ -85,6 +86,7 @@ tag with no section of its own fails the release job.
 - Sub-GHz: manual frequency entry in Read and Read RAW Config (when Debug mode is enabled and Hopping is off) and Frequency/Modulation editing in Signal Settings for saved and RAW `.sub` files (ported from Unleashed `unlshd-098`)
 - NFC: added a persistent NFC Settings menu with configurable MIFARE Classic emulation PRNG modes (Hard, Weak, Static, and Static Encrypted) and non-default PRNG indicators across standard emulation, Extract MFC Keys, and companion RPC emulation (API 88.3 -> 88.4)
 - Website Pulse Plotter: added offline timing analyzer (`pulse-analyzer.js`) and collapsible Timing Diagnostics & RfRaw panel with tolerance-binned pulse/gap/period/timing histograms, DC bias skew readout, modulation breakdown, and one-click `AAB1`/`AAB0` RfRaw copy buttons
+- Main menu: five more styles, `Grid`, `Macintosh`, `3D`, `Terminal` and `Eurocorp`, as SD card plugins in `Flipware > Interface > Mainmenu > Menu Style` (names from RogueMaster, drawn for Flipware). A new emulator check opens the menu in every style (`documentation/MenuStylePlugins.md`, #692)
 - 125 kHz RFID / Archive: saved `.t5577` T5577 dumps in `/ext/lfrfid/` now appear alongside `.rfid` files in the Archive RFID LF tab, can be favorited, and launch directly into the T5577 dump viewer with a Write action and clean Back exit (parity with Unleashed PR #1188)
 - BadUSB / HID: raised USB and BLE HID keyboard logical and usage maximum from 101 to 231 (16-bit descriptor items) so international keycodes above 101 work on host OSes, and bundled the Japanese (`jp-JP`) BadUSB keyboard layout with `jp`/`ja`/`ja-JP` aliases (ported from Official firmware `9148d50c`)
 - Sub-GHz: dedicated Signal Info view with Up/Down signal cycling, `idx/total` header, 1-based numbered Read list timestamps, and automatic Read preset restoration on return from Signal Info
