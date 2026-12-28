@@ -31,7 +31,7 @@ tag with no section of its own fails the release job.
 - Sub-GHz: a Marantec24 signal sent by a Flipper is decoded again, the pause between its frames was just outside of what the decoder took (#687)
 - Unit tests: the Sub-GHz tests run again on a Flipper and in the emulator. They loaded every decoder bundle at once and ran out of memory; now they load one at a time (#687)
 - Sub-GHz: opening a received signal, or leaving any other screen that owned the view being shown, no longer closes the whole app (#687)
-- Sub-GHz: Read decodes far more everyday remotes again. The SD card bundles are grouped by band and loaded for the frequency in use, without their encoders, when receiving starts. In the emulator 22 of the 33 AM remotes and weather stations recorded for the unit tests decode at 433.92 MHz, and all 7 at 315 MHz (#687)
+- Sub-GHz: Read decodes everyday remotes again that had been left out for lack of memory since the decoders moved to the SD card. In the emulator all 36 AM remotes and weather stations recorded for the unit tests decode at 433.92 MHz, and all 7 at 315 MHz (#687, #694)
 - Sub-GHz: the list of received signals no longer keeps pointers into a protocol bundle that may have been unloaded since (#687)
 - GUI / Core Apps: `scene_manager_stop()` now clears `scene_id_stack` so repeated calls are idempotent, and closing GPIO, LF-RFID, Sub-GHz, Infrared, iButton, or NFC via CLI (`loader close`) or RPC now cleanly runs active scene teardown—including disabling the GPIO USB-UART bridge and freeing its state—without double `on_exit` calls on normal Back-button exit (ported from Unleashed `unlshd-098` PR #1290)
 - NFC: fixed inverted Bip verification check, added sector-0 prechecks to Disney Infinity and Saflok plugins (preserving immutable static keys), stopped MIFARE Classic poller reads from retrying rejected sector keys per block or sending redundant HALTs, and added RF field reset recovery on transient ISO 14443-3A activation errors before reporting card lost (ported from Unleashed `unlshd-098` PR #1257, #1258, #1261)
@@ -64,6 +64,7 @@ tag with no section of its own fails the release job.
 
 ### Updated
 - Sub-GHz: all 72 protocols from the SD card bundles now run from flash together with the Sub-GHz library, so Read has every decoder for the current modulation at once and their code takes no RAM (#694)
+- Sub-GHz: the app is simpler and smaller now that its decoders run from flash. The second, receive-only set of bundle files and the loading order by frequency band are gone (#695)
 - Sub-GHz: the Sub-GHz library is now loaded into internal flash when it is first needed and shares that place with NFC, which frees about 61 KB of flash. Going from an NFC app to a Sub-GHz app or back shows a short loading screen (#691)
 - Sub-GHz: the app and its bundles are built without long calls, which leaves about 4 KB more RAM while the app is open (#687)
 - Build: every pull request now runs two more emulator checks, `ram` (free heap in the big apps and Sub-GHz Read with a phone connected) and `subghz` (Read decodes recorded remotes and sends one back) (#687)

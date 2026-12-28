@@ -14,25 +14,9 @@
 #include <lib/subghz/types.h>
 #include <lib/subghz/registry.h>
 #include <lib/subghz/subghz_protocol_registry.h>
-#include "subghz_plugin_encoder.h"
 
 #ifdef __cplusplus
 extern "C" {
-#endif
-
-#ifdef SUBGHZ_PLUGIN_RX_ONLY
-#define SUBGHZ_PROTOCOL_PLUGIN_RX_ONLY_ENCODER                     \
-    static SubGhzProtocolStatus subghz_plugin_rx_only_deserialize( \
-        void* context, FlipperFormat* format) {                    \
-        UNUSED(context);                                           \
-        UNUSED(format);                                            \
-        return SubGhzProtocolStatusError;                          \
-    }                                                              \
-    const SubGhzProtocolEncoder subghz_plugin_rx_only_encoder = {  \
-        .deserialize = subghz_plugin_rx_only_deserialize,          \
-    };
-#else
-#define SUBGHZ_PROTOCOL_PLUGIN_RX_ONLY_ENCODER
 #endif
 
 /**
@@ -41,7 +25,6 @@ extern "C" {
  * @param ... Pointers to the SubGhzProtocol structs of the bundle, in feed order
  */
 #define SUBGHZ_PROTOCOL_PLUGIN_DEFINE(ep_name, ...)                       \
-    SUBGHZ_PROTOCOL_PLUGIN_RX_ONLY_ENCODER                                \
     static const SubGhzProtocol* const ep_name##_items[] = {__VA_ARGS__}; \
     static const SubGhzProtocolPlugin ep_name##_plugin = {                \
         .items = ep_name##_items,                                         \

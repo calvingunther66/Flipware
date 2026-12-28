@@ -1,5 +1,4 @@
 #include "princeton.h"
-#include "../subghz_plugin_encoder.h"
 
 #include <lib/subghz/blocks/const.h>
 #include <lib/subghz/blocks/decoder.h>
@@ -86,7 +85,7 @@ const SubGhzProtocol subghz_protocol_princeton = {
             SubGhzProtocolFlag_Save | SubGhzProtocolFlag_Send,
 
     .decoder = &subghz_protocol_princeton_decoder,
-    .encoder = SUBGHZ_PLUGIN_ENCODER(subghz_protocol_princeton_encoder),
+    .encoder = &subghz_protocol_princeton_encoder,
 
     .filter = SubGhzProtocolFilter_Princeton,
 };

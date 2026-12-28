@@ -1,5 +1,4 @@
 #include "nice_flo.h"
-#include "../subghz_plugin_encoder.h"
 #include <lib/subghz/blocks/const.h>
 #include <lib/subghz/blocks/decoder.h>
 #include <lib/subghz/blocks/encoder.h>
@@ -68,7 +67,7 @@ const SubGhzProtocol subghz_protocol_nice_flo = {
             SubGhzProtocolFlag_Send,
 
     .decoder = &subghz_protocol_nice_flo_decoder,
-    .encoder = SUBGHZ_PLUGIN_ENCODER(subghz_protocol_nice_flo_encoder),
+    .encoder = &subghz_protocol_nice_flo_encoder,
 };
 
 void* subghz_protocol_encoder_nice_flo_alloc(SubGhzEnvironment* environment) {

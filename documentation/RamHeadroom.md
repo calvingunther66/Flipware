@@ -69,6 +69,27 @@ Measured with `scripts/ram_headroom_check.py`, total heap `189,304 B`:
 The Sub-GHz menu gained the most because bundles are not loaded until receiving starts. The free
 heap in Read is what the loader leaves on purpose: it adds bundles until the reserve is reached.
 
+## Later: every decoder in the module slot
+
+With the decoders in flash (`documentation/ModuleSlots.md`) Read has all of them at once and more
+memory than before. The receive-only bundles and the order by band are gone. Same script, total
+heap `189,200 B`:
+
+| Scenario | Free (B) | Max Block (B) |
+|---|---:|---:|
+| Idle (BT off) | 140,112 | 139,648 |
+| Sub-GHz menu | 54,888 | 49,448 |
+| Sub-GHz Read (no RPC) | 31,024 | 31,024 |
+| Sub-GHz Read + BLE RPC stream | 19,584 | 19,584 |
+| Sub-GHz Read + RPC after 56 RX (incl. KeeLoq) | 3,336 | 3,296 |
+| NFC menu | 79,112 | 75,712 |
+| NFC Read | 70,768 | 67,640 |
+| Bad KB | 108,352 | 104,688 |
+| External SD `.fap` (`gpio.fap`) | 117,336 | 113,832 |
+
+The numbers include what the `free` command itself uses while it runs. With the history full and the
+screen stream on, received signals still open and close.
+
 ## Reproducing
 
 CI runs the first command on every pull request (the `ram` emulator check).

@@ -58,34 +58,19 @@ void subghz_plugins_free(SubGhzPlugins* instance);
 SubGhzPluginsModulation subghz_plugins_modulation_for_preset(const char* preset_name);
 
 /**
- * @brief Band of a frequency, as one of the SubGhzProtocolFlag_315/433/868 flags.
- * 315 stands for everything the North American remotes use (300 to 390 and 418 MHz).
- * @param frequency Hz, 0 (hopping between bands) gives all three
- */
-SubGhzProtocolFlag subghz_plugins_band(uint32_t frequency);
-
-/**
  * @brief Load the bundles that suit a modulation and unload the ones that do not.
- * The ones for the band of the frequency come first, so what is left out when memory runs short
- * is what is least likely to be heard.
  * Bundles loaded earlier for a single protocol (see subghz_plugins_ensure_protocol) stay.
  * Bundles listed in the disabled list, or that do not fit in the free heap, are skipped.
  * The receiver and transmitters built from the old registry must be freed before.
  * @return true if the registry changed, so the receiver has to be allocated again
  */
-bool subghz_plugins_select(
-    SubGhzPlugins* instance,
-    SubGhzPluginsModulation modulation,
-    uint32_t frequency);
+bool subghz_plugins_select(SubGhzPlugins* instance, SubGhzPluginsModulation modulation);
 
 /**
- * @brief Is the set for this modulation and frequency already loaded, as far as it fits?
+ * @brief Is the set for this modulation already loaded, as far as it fits?
  * If so there is no reason to free the receiver and call subghz_plugins_select().
  */
-bool subghz_plugins_is_selected(
-    SubGhzPlugins* instance,
-    SubGhzPluginsModulation modulation,
-    uint32_t frequency);
+bool subghz_plugins_is_selected(SubGhzPlugins* instance, SubGhzPluginsModulation modulation);
 
 /** @brief Have the next subghz_plugins_is_selected() say no. */
 void subghz_plugins_invalidate(SubGhzPlugins* instance);
@@ -103,23 +88,15 @@ bool subghz_plugins_unload_all(SubGhzPlugins* instance);
  * name. When memory is short, the bundles that subghz_plugins_select() loaded are unloaded for it.
  * The bundle stays loaded until subghz_plugins_unpin().
  * The receiver and transmitters built from the old registry must be freed before.
- * @param to_send The protocol's encoder is needed too. Bundles are loaded for receiving without
- * their encoders where there is such a file.
  * @return true if the registry changed, so the receiver has to be allocated again
  */
-bool subghz_plugins_ensure_protocol(
-    SubGhzPlugins* instance,
-    const char* protocol_name,
-    bool to_send);
+bool subghz_plugins_ensure_protocol(SubGhzPlugins* instance, const char* protocol_name);
 
 /**
  * @brief Would subghz_plugins_ensure_protocol() load a bundle for this protocol?
  * Use it to know whether the receiver has to be freed before calling it.
  */
-bool subghz_plugins_protocol_needs_load(
-    SubGhzPlugins* instance,
-    const char* protocol_name,
-    bool to_send);
+bool subghz_plugins_protocol_needs_load(SubGhzPlugins* instance, const char* protocol_name);
 
 /** @brief Let the next subghz_plugins_select() unload what was loaded for a single protocol. */
 void subghz_plugins_unpin(SubGhzPlugins* instance);

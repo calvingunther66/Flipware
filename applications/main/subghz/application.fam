@@ -116,7 +116,6 @@ App(
 # Protocol plugins (.fal on the SD card, loaded by the app when needed).
 # Loader: helpers/subghz_plugins.c. Table of bundles: helpers/subghz_plugins_table.c.
 # Design and how to add a bundle: documentation/SubGhzPlugins.md
-# <id>_rx is the same bundle without the encoders, for receiving (plugins/subghz_plugin_encoder.h).
 
 App(
     appid="subghz_plugin_remotes1",
@@ -127,18 +126,6 @@ App(
     sources=["plugins/remotes1/*.c"],
     fal_embedded=True,
     cflags=SUBGHZ_SHORT_CALLS,
-)
-
-App(
-    appid="subghz_plugin_remotes1_rx",
-    targets=["f7"],
-    apptype=FlipperAppType.PLUGIN,
-    entry_point="subghz_remotes1_plugin_ep",
-    requires=["subghz"],
-    sources=["plugins/remotes1/*.c"],
-    fal_embedded=True,
-    cflags=SUBGHZ_SHORT_CALLS,
-    cdefines=["SUBGHZ_PLUGIN_RX_ONLY"],
 )
 
 App(
@@ -153,18 +140,6 @@ App(
 )
 
 App(
-    appid="subghz_plugin_remotes2_rx",
-    targets=["f7"],
-    apptype=FlipperAppType.PLUGIN,
-    entry_point="subghz_remotes2_plugin_ep",
-    requires=["subghz"],
-    sources=["plugins/remotes2/*.c"],
-    fal_embedded=True,
-    cflags=SUBGHZ_SHORT_CALLS,
-    cdefines=["SUBGHZ_PLUGIN_RX_ONLY"],
-)
-
-App(
     appid="subghz_plugin_remotes3",
     targets=["f7"],
     apptype=FlipperAppType.PLUGIN,
@@ -173,18 +148,6 @@ App(
     sources=["plugins/remotes3/*.c"],
     fal_embedded=True,
     cflags=SUBGHZ_SHORT_CALLS,
-)
-
-App(
-    appid="subghz_plugin_remotes3_rx",
-    targets=["f7"],
-    apptype=FlipperAppType.PLUGIN,
-    entry_point="subghz_remotes3_plugin_ep",
-    requires=["subghz"],
-    sources=["plugins/remotes3/*.c"],
-    fal_embedded=True,
-    cflags=SUBGHZ_SHORT_CALLS,
-    cdefines=["SUBGHZ_PLUGIN_RX_ONLY"],
 )
 
 App(
@@ -210,18 +173,6 @@ App(
 )
 
 App(
-    appid="subghz_plugin_remotes4_rx",
-    targets=["f7"],
-    apptype=FlipperAppType.PLUGIN,
-    entry_point="subghz_remotes4_plugin_ep",
-    requires=["subghz"],
-    sources=["plugins/remotes4/*.c"],
-    fal_embedded=True,
-    cflags=SUBGHZ_SHORT_CALLS,
-    cdefines=["SUBGHZ_PLUGIN_RX_ONLY"],
-)
-
-App(
     appid="subghz_plugin_remotes5",
     targets=["f7"],
     apptype=FlipperAppType.PLUGIN,
@@ -230,18 +181,6 @@ App(
     sources=["plugins/remotes5/*.c"],
     fal_embedded=True,
     cflags=SUBGHZ_SHORT_CALLS,
-)
-
-App(
-    appid="subghz_plugin_remotes5_rx",
-    targets=["f7"],
-    apptype=FlipperAppType.PLUGIN,
-    entry_point="subghz_remotes5_plugin_ep",
-    requires=["subghz"],
-    sources=["plugins/remotes5/*.c"],
-    fal_embedded=True,
-    cflags=SUBGHZ_SHORT_CALLS,
-    cdefines=["SUBGHZ_PLUGIN_RX_ONLY"],
 )
 
 App(

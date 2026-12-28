@@ -1,5 +1,4 @@
 #include "nord_ice.h"
-#include "../subghz_plugin_encoder.h"
 #include <lib/subghz/blocks/const.h>
 #include <lib/subghz/blocks/decoder.h>
 #include <lib/subghz/blocks/encoder.h>
@@ -66,7 +65,7 @@ const SubGhzProtocol subghz_protocol_nord_ice = {
             SubGhzProtocolFlag_Load | SubGhzProtocolFlag_Save | SubGhzProtocolFlag_Send,
 
     .decoder = &subghz_protocol_nord_ice_decoder,
-    .encoder = SUBGHZ_PLUGIN_ENCODER(subghz_protocol_nord_ice_encoder),
+    .encoder = &subghz_protocol_nord_ice_encoder,
 };
 
 void* subghz_protocol_encoder_nord_ice_alloc(SubGhzEnvironment* environment) {

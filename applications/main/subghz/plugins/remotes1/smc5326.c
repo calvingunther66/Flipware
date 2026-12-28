@@ -1,5 +1,4 @@
 #include "smc5326.h"
-#include "../subghz_plugin_encoder.h"
 
 #include <lib/subghz/blocks/const.h>
 #include <lib/subghz/blocks/decoder.h>
@@ -94,7 +93,7 @@ const SubGhzProtocol subghz_protocol_smc5326 = {
             SubGhzProtocolFlag_Save | SubGhzProtocolFlag_Send,
 
     .decoder = &subghz_protocol_smc5326_decoder,
-    .encoder = SUBGHZ_PLUGIN_ENCODER(subghz_protocol_smc5326_encoder),
+    .encoder = &subghz_protocol_smc5326_encoder,
 };
 
 void* subghz_protocol_encoder_smc5326_alloc(SubGhzEnvironment* environment) {
