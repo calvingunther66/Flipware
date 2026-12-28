@@ -6,7 +6,9 @@
 
 #define TAG "Coproc"
 
-// Default local fallbacks, wired to Momentum's existing crc32/compress
+#define COPROC_EVENTS_TIMEOUT_MS (500UL)
+
+// Default local fallbacks, wired to the firmware's existing crc32/compress
 // utilities so behavior is unchanged when no module is connected. See
 // coproc.h for why CoprocTaskCrc32 in particular is a pipeline smoke test,
 // not a speed win.
@@ -55,31 +57,44 @@ bool coproc_hello_decode(const uint8_t* data, size_t data_size, CoprocCapabiliti
         return false;
     }
 
-    out->baud_rate = 0;
+    out->baud_rate = 0; // may be missing
     memcpy(
         out,
         data,
         data_size >= COPROC_HELLO_FULL_SIZE ? COPROC_HELLO_FULL_SIZE : COPROC_HELLO_MIN_SIZE);
+    if(!(out->features & COPROC_FEATURE_WINDOW) || !out->window) out->window = 1;
     return true;
 }
 
-void coproc_expansion_callback(
-    void* context,
-    uint16_t job_id,
-    bool is_error,
-    const uint8_t* data,
-    size_t data_size) {
-    Coproc* instance = context;
+static Coproc* coproc_instance = NULL;
 
-    furi_mutex_acquire(instance->pending_mutex, FuriWaitForever);
+static void coproc_publish(uint8_t task_type, const void* data, size_t data_size) {
+    CoprocEvent event = {.task_type = task_type, .data = data, .data_size = data_size};
+    furi_pubsub_publish(coproc_instance->pubsub, &event);
+}
+
+void coproc_handle_message(const ExpansionCoprocMessage* message) {
+    Coproc* instance = coproc_instance;
+    if(!instance) return;
+
+    if(message->is_event) {
+        coproc_publish(message->task_type, message->data, message->data_size);
+        return;
+    }
+
+    const uint16_t job_id = message->job_id;
+    const size_t data_size = message->data_size;
+    bool is_error = message->is_error;
 
     // job_id == 0 is reserved for the module's unsolicited capability hello
     // announcement sent after baud-rate negotiation.
     if(job_id == 0) {
         CoprocCapabilities caps;
-        if(!is_error && coproc_hello_decode(data, data_size, &caps)) {
+        if(!is_error && coproc_hello_decode(message->data, data_size, &caps)) {
+            furi_mutex_acquire(instance->pending_mutex, FuriWaitForever);
             instance->capabilities = caps;
             instance->capabilities_gen = expansion_get_connection_generation();
+            furi_mutex_release(instance->pending_mutex);
             FURI_LOG_I(
                 TAG,
                 "Hello %u.%u.%u m=%lx",
@@ -87,10 +102,12 @@ void coproc_expansion_callback(
                 caps.fw_minor,
                 caps.fw_patch,
                 (unsigned long)caps.task_mask);
+            coproc_publish(COPROC_TASK_HELLO, &caps, sizeof(caps));
         }
-        furi_mutex_release(instance->pending_mutex);
         return;
     }
+
+    furi_mutex_acquire(instance->pending_mutex, FuriWaitForever);
 
     if(instance->pending_job_id == job_id) {
         // A result bigger than the caller's buffer would otherwise be cut
@@ -106,7 +123,7 @@ void coproc_expansion_callback(
         }
         const size_t copy_size = is_error ? 0 : data_size;
         if(!is_error && instance->pending_output) {
-            memcpy(instance->pending_output, data, copy_size);
+            memcpy(instance->pending_output, message->data, copy_size);
         }
         instance->pending_result_size = copy_size;
         instance->pending_result_success = !is_error;
@@ -135,17 +152,18 @@ void coproc_srv_on_system_start(void) {
     instance->pending_mutex = furi_mutex_alloc(FuriMutexTypeNormal);
     instance->pending_event = furi_event_flag_alloc();
 
+    instance->pubsub = furi_pubsub_alloc();
     instance->expansion = furi_record_open(RECORD_EXPANSION);
-    expansion_set_coproc_callback(instance->expansion, coproc_expansion_callback, instance);
 
     coproc_register_fallback(instance, CoprocTaskCrc32, coproc_fallback_crc32, NULL);
     coproc_register_fallback(
         instance, CoprocTaskCompressHeatshrink, coproc_fallback_heatshrink, (void*)1);
     coproc_register_fallback(
         instance, CoprocTaskDecompressHeatshrink, coproc_fallback_heatshrink, NULL);
-    // CoprocTaskHidInject and CoprocTaskGpio act on the module's own hardware,
-    // so they have no local fallback: coproc_run() returns false without one.
 
+    // A module that connected before this gets its hello lost; that doesn't
+    // happen, since one can't be detected this early in the start.
+    coproc_instance = instance;
     furi_record_create(RECORD_COPROC, instance);
 }
 
@@ -158,7 +176,7 @@ bool coproc_is_available(Coproc* instance) {
 // without sending COPROC_TASK_HELLO, whereas stock VGM 0.1.0 negotiates
 // 1,843,200 baud. Treat 2 Mbaud modules without a v2 hello as protocol v1.
 #define COPROC_LEGACY_V1_BAUD_RATE   (2000000UL)
-#define COPROC_LEGACY_V1_TASK_MASK   ((1UL << CoprocTaskCount) - 1UL)
+#define COPROC_LEGACY_V1_TASK_MASK   ((1UL << (CoprocTaskGpio + 1)) - 1UL)
 #define COPROC_LEGACY_V1_MAX_PAYLOAD (4096U)
 
 bool coproc_get_capabilities(Coproc* instance, CoprocCapabilities* out) {
@@ -179,6 +197,7 @@ bool coproc_get_capabilities(Coproc* instance, CoprocCapabilities* out) {
             .protocol_version = 1,
             .task_mask = COPROC_LEGACY_V1_TASK_MASK,
             .max_payload = COPROC_LEGACY_V1_MAX_PAYLOAD,
+            .window = 1,
             .baud_rate = COPROC_LEGACY_V1_BAUD_RATE,
         };
         return true;
@@ -186,13 +205,57 @@ bool coproc_get_capabilities(Coproc* instance, CoprocCapabilities* out) {
     return false;
 }
 
+static bool coproc_caps_supports(const CoprocCapabilities* caps, CoprocTaskType task) {
+    return task < CoprocTaskCount && (caps->task_mask & (1UL << (uint32_t)task)) != 0;
+}
+
 bool coproc_supports(Coproc* instance, CoprocTaskType task) {
     furi_check(instance);
-    if(task >= CoprocTaskCount) return false;
-
     CoprocCapabilities caps;
-    if(!coproc_get_capabilities(instance, &caps)) return false;
-    return (caps.task_mask & (1UL << (uint32_t)task)) != 0;
+    return coproc_get_capabilities(instance, &caps) && coproc_caps_supports(&caps, task);
+}
+
+bool coproc_module_is_outdated(Coproc* instance) {
+    furi_check(instance);
+    CoprocCapabilities caps;
+    return coproc_get_capabilities(instance, &caps) &&
+           caps.protocol_version < COPROC_PROTOCOL_VERSION;
+}
+
+FuriPubSub* coproc_get_pubsub(Coproc* instance) {
+    furi_check(instance);
+    return instance->pubsub;
+}
+
+bool coproc_events_enable(Coproc* instance, CoprocTaskType task, bool enable) {
+    furi_check(instance);
+    furi_check(task < CoprocTaskCount);
+
+    furi_mutex_acquire(instance->job_mutex, FuriWaitForever);
+    furi_check(enable || instance->event_users[task]);
+    instance->event_users[task] += enable ? 1 : -1;
+    uint32_t mask = 0;
+    for(size_t i = 0; i < CoprocTaskCount; i++) {
+        if(instance->event_users[i]) mask |= 1UL << i;
+    }
+    expansion_coproc_event_mask = mask;
+    furi_mutex_release(instance->job_mutex);
+
+    // Nothing to send when it isn't wanted any more: the next such event is
+    // refused, and with that the module stops.
+    if(!enable) return false;
+
+    size_t size = sizeof(mask);
+    return coproc_run(
+               instance,
+               CoprocTaskEvents,
+               (const uint8_t*)&mask,
+               sizeof(mask),
+               (uint8_t*)&mask,
+               &size,
+               COPROC_EVENTS_TIMEOUT_MS,
+               NULL) &&
+           size == sizeof(mask) && (mask & (1UL << task));
 }
 
 void coproc_register_fallback(
@@ -229,7 +292,9 @@ bool coproc_run(
     bool attempted = false;
     const uint32_t start_tick = furi_get_tick();
 
-    if(coproc_supports(instance, task)) {
+    CoprocCapabilities caps;
+    if(coproc_get_capabilities(instance, &caps) && coproc_caps_supports(&caps, task) &&
+       input_size <= caps.max_payload) {
         attempted = true;
         // job_mutex-serialized, so a plain increment is safe; skip 0, which
         // means "no job pending" in pending_job_id and is reserved for hello.
@@ -248,8 +313,8 @@ bool coproc_run(
         instance->pending_delivered = false;
         furi_mutex_release(instance->pending_mutex);
 
-        const bool sent =
-            expansion_coproc_send(instance->expansion, job_id, (uint8_t)task, input, input_size);
+        const bool sent = expansion_coproc_send_windowed(
+            instance->expansion, job_id, (uint8_t)task, input, input_size, caps.window);
 
         if(sent) {
             furi_event_flag_wait(

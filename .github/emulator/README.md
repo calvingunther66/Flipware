@@ -11,6 +11,7 @@ with the Flipper Zero board), and runs these checks, each in its own job with a
 | `emulator / emulator (smoke)` | `scripts/smoke_test.py` | boots, SD card, buttons, screen, USB CLI, IR, Sub-GHz, RFID, iButton, NFC, reboot |
 | `emulator / emulator (update)` | `scripts/update_check.py` | an update package installs through the firmware's updater |
 | `emulator / emulator (vgm)` | `scripts/vgm_check.py --coproc` | the Video Game Module link and Flipware's coprocessor offload |
+| `emulator / emulator (vgm2)` | `vgm_v2.py` (in this folder) | version 2 of the coprocessor protocol: hello, windows, events, a module that restarts. FlipperEmu's own module speaks version 1 |
 | `emulator / emulator (ble)` | `scripts/ble_check.py` | the radio stack starts, a phone pairs, RPC over BLE |
 | `emulator / emulator (uart)` | `scripts/uart_check.py` | the header's serial ports and the expansion link |
 | `emulator / emulator (lock)` | `scripts/lock_check.py` | a module on the expansion port cannot unlock a PIN-locked Flipper |
@@ -40,8 +41,8 @@ short-lived (1-day) workflow artifact.
   pull request builds and tests an ephemeral local artifact without pushing to GHCR, and
   merging to `dev` publishes the new image to GHCR for subsequent runs. Nothing else
   changes by itself, so a FlipperEmu push cannot turn Flipware's pull requests red.
-- `run-check.sh` and `slots_check.py` are not in the image: the workflow mounts them, so a change to how the
-  checks are run does not rebuild QEMU.
+- `run-check.sh`, `slots_check.py` and `vgm_v2.py` are not in the image: the workflow
+  mounts this folder, so a change to how the checks are run does not rebuild QEMU.
 - The image is built on Python 3.13: FlipperEmu's launcher needs 3.13 or newer (3.12's
   argparse rejects commands such as `uart send --hex 41 42`).
 - Pull requests from forks run the emulator checks too: they only need read-only pulls

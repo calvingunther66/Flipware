@@ -103,12 +103,13 @@ jobs:
         # smoke: boot, SD card, input, radios (scripts/smoke_test.py)
         # update: an update package installs (scripts/update_check.py)
         # vgm: the Video Game Module and Flipware's coprocessor (vgm_check.py --coproc)
+        # vgm2: the coprocessor protocol's version 2 (.github/emulator/vgm_v2.py)
         # ble: pairing and RPC over BLE (scripts/ble_check.py)
         # uart: the header's serial ports and the expansion link (scripts/uart_check.py)
         # lock: a module on the expansion port cannot unlock the PIN lock (scripts/lock_check.py)
         # fwbugs: regression checks for the FW-xx bugs fixed in Flipware (scripts/fwbugs_check.py)
         # slots: libraries in flash, after damage and power loss (.github/emulator/slots_check.py)
-        check: [smoke, update, vgm, ble, uart, lock, slots, fwbugs]
+        check: [smoke, update, vgm, vgm2, ble, uart, lock, slots, fwbugs]
     steps:
       - name: "Checkout code"
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -155,9 +156,8 @@ jobs:
           docker run --rm --init --shm-size=1g \
             -v "$PWD/firmware:/firmware:ro" \
             -v "$PWD/out:/out" \
-            -v "$PWD/.github/emulator/run-check.sh:/run-check.sh:ro" \
-            -v "$PWD/.github/emulator/slots_check.py:/slots_check.py:ro" \
-            "$IMAGE" /run-check.sh "${{ matrix.check }}" /firmware /out
+            -v "$PWD/.github/emulator:/checks:ro" \
+            "$IMAGE" /checks/run-check.sh "${{ matrix.check }}" /firmware /out
 
       - name: "Write the summary"
         if: ${{ !cancelled() }}

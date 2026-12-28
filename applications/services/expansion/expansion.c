@@ -7,6 +7,7 @@
 #include <storage/storage.h>
 #include <toolbox/api_lock.h>
 
+#include "expansion_coproc.h"
 #include "expansion_worker.h"
 #include "expansion_settings.h"
 #include "expansion_module_present.h"
@@ -49,15 +50,9 @@ typedef enum {
     ExpansionMessageTypeModuleDisconnected,
     ExpansionMessageTypeConnectionEstablished,
     ExpansionMessageTypeIsConnected,
-    ExpansionMessageTypeSetCoprocCallback,
     ExpansionMessageTypeCoprocSend,
     ExpansionMessageTypeCoprocCancel,
 } ExpansionMessageType;
-
-typedef struct {
-    ExpansionCoprocCallback callback;
-    void* context;
-} ExpansionMessageCoprocCallback;
 
 // Points to a struct on the calling thread's stack; the handler validates
 // connection state, enqueues ::req to the worker, and sets ::enqueued before
@@ -70,7 +65,6 @@ typedef struct {
 typedef union {
     FuriHalSerialId serial_id;
     bool* is_connected;
-    ExpansionMessageCoprocCallback coproc_callback;
     ExpansionMessageCoprocSend* coproc_send;
     ExpansionCoprocTxRequest* coproc_cancel;
 } ExpansionMessageData;
@@ -87,10 +81,12 @@ struct Expansion {
     FuriHalSerialId serial_id;
     ExpansionWorker* worker;
     ExpansionState state;
-
-    ExpansionCoprocCallback coproc_callback;
-    void* coproc_cb_context;
 };
+
+// An app's own look at job results, see expansion_set_coproc_callback(). The
+// coproc service doesn't use it, so an app can't take the results away from it.
+static ExpansionCoprocCallback expansion_coproc_callback = NULL;
+static void* expansion_coproc_callback_context = NULL;
 
 static const char* const expansion_uart_names[] = {
     "USART",
@@ -232,10 +228,6 @@ static void expansion_control_handler_module_connected(
     instance->worker = expansion_worker_alloc(instance->serial_id);
 
     expansion_worker_set_callback(instance->worker, expansion_worker_callback, instance);
-    if(instance->coproc_callback) {
-        expansion_worker_set_coproc_callback(
-            instance->worker, instance->coproc_callback, instance->coproc_cb_context);
-    }
     expansion_worker_start(instance->worker);
 }
 
@@ -270,19 +262,6 @@ static void
     *data->is_connected = instance->state == ExpansionStateConnectionEstablished;
 }
 
-static void expansion_control_handler_set_coproc_callback(
-    Expansion* instance,
-    const ExpansionMessageData* data) {
-    instance->coproc_callback = data->coproc_callback.callback;
-    instance->coproc_cb_context = data->coproc_callback.context;
-
-    if(instance->state == ExpansionStateRunning ||
-       instance->state == ExpansionStateConnectionEstablished) {
-        expansion_worker_set_coproc_callback(
-            instance->worker, instance->coproc_callback, instance->coproc_cb_context);
-    }
-}
-
 static void
     expansion_control_handler_coproc_send(Expansion* instance, const ExpansionMessageData* data) {
     ExpansionMessageCoprocSend* send = data->coproc_send;
@@ -314,7 +293,6 @@ static const ExpansionControlHandler expansion_control_handlers[] = {
     [ExpansionMessageTypeModuleDisconnected] = expansion_control_handler_module_disconnected,
     [ExpansionMessageTypeConnectionEstablished] = expansion_control_handler_connection_established,
     [ExpansionMessageTypeIsConnected] = expansion_control_handler_is_connected,
-    [ExpansionMessageTypeSetCoprocCallback] = expansion_control_handler_set_coproc_callback,
     [ExpansionMessageTypeCoprocSend] = expansion_control_handler_coproc_send,
     [ExpansionMessageTypeCoprocCancel] = expansion_control_handler_coproc_cancel,
 };
@@ -350,8 +328,6 @@ static Expansion* expansion_alloc(void) {
         furi_message_queue_alloc(EXPANSION_CONTROL_QUEUE_SIZE, sizeof(ExpansionMessage));
     instance->thread =
         furi_thread_alloc_ex(TAG, EXPANSION_CONTROL_STACK_SIZE, expansion_control, instance);
-    instance->coproc_callback = NULL;
-    instance->coproc_cb_context = NULL;
 
     return instance;
 }
@@ -454,14 +430,24 @@ void expansion_set_coproc_callback(
     void* context) {
     furi_check(instance);
 
-    ExpansionMessage message = {
-        .type = ExpansionMessageTypeSetCoprocCallback,
-        .data.coproc_callback = {.callback = callback, .context = context},
-        .api_lock = api_lock_alloc_locked(),
-    };
+    // Keeps the pair consistent. A message that is on its way at this moment
+    // may still reach the old callback.
+    FURI_CRITICAL_ENTER();
+    expansion_coproc_callback = callback;
+    expansion_coproc_callback_context = context;
+    FURI_CRITICAL_EXIT();
+}
 
-    furi_message_queue_put(instance->queue, &message, FuriWaitForever);
-    api_lock_wait_unlock_and_free(message.api_lock);
+void expansion_coproc_dispatch(const ExpansionCoprocMessage* message) {
+    coproc_handle_message(message);
+
+    FURI_CRITICAL_ENTER();
+    const ExpansionCoprocCallback callback = expansion_coproc_callback;
+    void* context = expansion_coproc_callback_context;
+    FURI_CRITICAL_EXIT();
+    if(callback && !message->is_event) {
+        callback(context, message->job_id, message->is_error, message->data, message->data_size);
+    }
 }
 
 bool expansion_coproc_send(
@@ -470,13 +456,25 @@ bool expansion_coproc_send(
     uint8_t task_type,
     const uint8_t* data,
     size_t data_size) {
+    return expansion_coproc_send_windowed(instance, job_id, task_type, data, data_size, 1);
+}
+
+bool expansion_coproc_send_windowed(
+    Expansion* instance,
+    uint16_t job_id,
+    uint8_t task_type,
+    const uint8_t* data,
+    size_t data_size,
+    uint8_t window) {
     furi_check(instance);
+    if(data_size > EXPANSION_WORKER_COPROC_MAX_MESSAGE_SIZE) return false;
 
     ExpansionCoprocTxRequest req = {
         .job_id = job_id,
         .task_type = task_type,
         .data = data,
         .data_size = data_size,
+        .window = window,
         .success = false,
         .done = furi_semaphore_alloc(1, 0),
     };

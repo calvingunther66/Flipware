@@ -10,7 +10,7 @@ App(
         "desktop",
         "loader",
         "power",
-        "coproc_start",
+        "coproc",
     ],
     sdk_headers=["applications.h"],
 )
