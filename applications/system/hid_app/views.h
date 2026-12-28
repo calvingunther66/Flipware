@@ -5,7 +5,6 @@ typedef enum {
     HidViewNumpad,
     HidViewMedia,
     HidViewMouse,
-    HidViewAirMouse,
     HidViewMouseClicker,
     HidViewMouseJiggler,
     HidViewMouseJigglerStealth,

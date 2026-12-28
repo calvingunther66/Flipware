@@ -38,10 +38,6 @@ say which device this firmware runs on.
   pins on the module's breakout work from the Flipper: digital, analog and edge
   events, PWM, I2C, SPI and a UART. Use them from the `vgm` command, from
   JavaScript, or under GPIO > Video Game Module.
-- **Type through the Video Game Module.** Bad KB and a remote app can use the
-  module's own USB-C port, so the Flipper's USB stays free for the CLI or
-  qFlipper. The remotes also have an air mouse that uses the module's motion
-  sensor.
 
 **About the preview label.** The desktop and the display stream run on
 Flipware's own VGM firmware, [video-game-module](https://github.com/calvingunther66/video-game-module)

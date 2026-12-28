@@ -17,7 +17,6 @@ NO_LTO_LIBS = (
     "assets",
     "ble_profile",
     "hwdrivers",
-    "icm42688p",
     "infrared",
     "mbedtls",
     "music_worker",

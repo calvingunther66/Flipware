@@ -11,7 +11,6 @@ enum HidSubmenuIndex {
     HidSubmenuIndexMovie,
     HidSubmenuIndexTikTok,
     HidSubmenuIndexMouse,
-    HidSubmenuIndexAirMouse,
     HidSubmenuIndexMouseClicker,
     HidSubmenuIndexMouseJiggler,
     HidSubmenuIndexMouseJigglerStealth,
@@ -52,12 +51,6 @@ void hid_scene_start_on_enter(void* context) {
         app->submenu, "Movie", HidSubmenuIndexMovie, hid_scene_start_submenu_callback, app);
     submenu_add_item(
         app->submenu, "Mouse", HidSubmenuIndexMouse, hid_scene_start_submenu_callback, app);
-    submenu_add_item(
-        app->submenu,
-        "Air Mouse (VGM)",
-        HidSubmenuIndexAirMouse,
-        hid_scene_start_submenu_callback,
-        app);
     submenu_add_item(
         app->submenu,
         "TikTok / YT Shorts",
@@ -152,9 +145,6 @@ bool hid_scene_start_on_event(void* context, SceneManagerEvent event) {
                 break;
             case HidSubmenuIndexMouse:
                 view_id = HidViewMouse;
-                break;
-            case HidSubmenuIndexAirMouse:
-                view_id = HidViewAirMouse;
                 break;
             case HidSubmenuIndexMouseClicker:
                 view_id = HidViewMouseClicker;

@@ -39,11 +39,11 @@ static void hid_keynote_draw_callback(Canvas* canvas, void* context) {
     HidKeynoteModel* model = context;
 
     // Header
-#ifdef HID_SHOWS_CONNECTION
+#ifdef HID_TRANSPORT_BLE
     if(model->connected) {
-        canvas_draw_icon(canvas, 0, 0, &HID_ICON_CONNECTED);
+        canvas_draw_icon(canvas, 0, 0, &I_Ble_connected_15x15);
     } else {
-        canvas_draw_icon(canvas, 0, 0, &HID_ICON_DISCONNECTED);
+        canvas_draw_icon(canvas, 0, 0, &I_Ble_disconnected_15x15);
     }
 #endif
 
@@ -115,11 +115,11 @@ static void hid_keynote_draw_vertical_callback(Canvas* canvas, void* context) {
     HidKeynoteModel* model = context;
 
     // Header
-#ifdef HID_SHOWS_CONNECTION
+#ifdef HID_TRANSPORT_BLE
     if(model->connected) {
-        canvas_draw_icon(canvas, 0, 0, &HID_ICON_CONNECTED);
+        canvas_draw_icon(canvas, 0, 0, &I_Ble_connected_15x15);
     } else {
-        canvas_draw_icon(canvas, 0, 0, &HID_ICON_DISCONNECTED);
+        canvas_draw_icon(canvas, 0, 0, &I_Ble_disconnected_15x15);
     }
     canvas_set_font(canvas, FontPrimary);
     elements_multiline_text_aligned(canvas, 20, 3, AlignLeft, AlignTop, "Keynote");

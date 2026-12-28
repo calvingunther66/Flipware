@@ -265,8 +265,7 @@ App(
     apptype=FlipperAppType.PLUGIN,
     entry_point="js_vgm_ep",
     requires=["js_app"],
-    sources=["modules/js_vgm/*.c"],
-    fap_libs=["icm42688p"],
+    sources=["modules/js_vgm/*.c", "modules/js_vgm/ICM42688P/*.c"],
 )
 
 App(

@@ -12,7 +12,6 @@ extern "C" {
 typedef enum {
     BadUsbHidInterfaceUsb,
     BadUsbHidInterfaceBle,
-    BadUsbHidInterfaceVgm, // The USB-C port of the Video Game Module
     BadUsbHidInterfaceMAX,
 } BadUsbHidInterface;
 
@@ -41,11 +40,6 @@ typedef struct {
 } BadUsbHidApi;
 
 const BadUsbHidApi* bad_usb_hid_get_interface(BadUsbHidInterface interface);
-
-const char* bad_usb_hid_get_interface_name(BadUsbHidInterface interface);
-
-// The one after it. The module's only while one with Flipware's firmware is attached.
-BadUsbHidInterface bad_usb_hid_get_next_interface(BadUsbHidInterface interface);
 
 void bad_usb_hid_ble_remove_pairing(void);
 

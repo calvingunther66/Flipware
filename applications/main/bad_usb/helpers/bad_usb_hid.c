@@ -3,7 +3,6 @@
 #include <bt/bt_service/bt.h>
 #include <bt/bt_service/bt_i.h>
 #include <storage/storage.h>
-#include <coproc/coproc_hid.h>
 
 #define TAG "BadUSB HID"
 
@@ -293,165 +292,12 @@ static const BadUsbHidApi hid_api_ble = {
     .get_led_state = hid_ble_get_led_state,
 };
 
-typedef struct {
-    Coproc* coproc;
-    FuriThread* thread; // Asks the module for its computer, now and then
-    HidStateCallback state_callback;
-    void* callback_context;
-    bool is_connected;
-} VgmHidInstance;
-
-#define HID_VGM_POLL_MS 500
-
-static int32_t hid_vgm_poll_thread(void* context) {
-    VgmHidInstance* vgm_hid = context;
-    do {
-        const bool connected = coproc_hid_is_connected(vgm_hid->coproc);
-        if(connected != vgm_hid->is_connected) {
-            vgm_hid->is_connected = connected;
-            if(vgm_hid->state_callback) {
-                vgm_hid->state_callback(connected, vgm_hid->callback_context);
-            }
-        }
-    } while(furi_thread_flags_wait(1, FuriFlagWaitAny, HID_VGM_POLL_MS) ==
-            (uint32_t)FuriFlagErrorTimeout);
-    return 0;
-}
-
-void hid_vgm_adjust_config(BadUsbHidConfig* hid_cfg) {
-    UNUSED(hid_cfg);
-}
-
-void* hid_vgm_init(BadUsbHidConfig* hid_cfg) {
-    UNUSED(hid_cfg);
-    VgmHidInstance* vgm_hid = malloc(sizeof(VgmHidInstance));
-    vgm_hid->coproc = furi_record_open(RECORD_COPROC);
-    vgm_hid->is_connected = coproc_hid_is_connected(vgm_hid->coproc);
-    vgm_hid->thread = furi_thread_alloc_ex("BadUsbVgm", 1536, hid_vgm_poll_thread, vgm_hid);
-    furi_thread_start(vgm_hid->thread);
-    return vgm_hid;
-}
-
-void hid_vgm_deinit(void* inst) {
-    VgmHidInstance* vgm_hid = inst;
-    furi_assert(vgm_hid);
-    furi_thread_flags_set(furi_thread_get_id(vgm_hid->thread), 1);
-    furi_thread_join(vgm_hid->thread);
-    furi_thread_free(vgm_hid->thread);
-    furi_record_close(RECORD_COPROC);
-    free(vgm_hid);
-}
-
-void hid_vgm_set_state_callback(void* inst, HidStateCallback cb, void* context) {
-    VgmHidInstance* vgm_hid = inst;
-    furi_assert(vgm_hid);
-    FURI_CRITICAL_ENTER();
-    vgm_hid->state_callback = cb;
-    vgm_hid->callback_context = context;
-    FURI_CRITICAL_EXIT();
-}
-
-bool hid_vgm_is_connected(void* inst) {
-    VgmHidInstance* vgm_hid = inst;
-    furi_assert(vgm_hid);
-    return vgm_hid->is_connected;
-}
-
-bool hid_vgm_kb_press(void* inst, uint16_t button) {
-    VgmHidInstance* vgm_hid = inst;
-    return coproc_hid_key(vgm_hid->coproc, button, true);
-}
-
-bool hid_vgm_kb_release(void* inst, uint16_t button) {
-    VgmHidInstance* vgm_hid = inst;
-    return coproc_hid_key(vgm_hid->coproc, button, false);
-}
-
-bool hid_vgm_mouse_press(void* inst, uint8_t button) {
-    VgmHidInstance* vgm_hid = inst;
-    return coproc_hid_mouse_button(vgm_hid->coproc, button, true);
-}
-
-bool hid_vgm_mouse_release(void* inst, uint8_t button) {
-    VgmHidInstance* vgm_hid = inst;
-    return coproc_hid_mouse_button(vgm_hid->coproc, button, false);
-}
-
-bool hid_vgm_mouse_scroll(void* inst, int8_t delta) {
-    VgmHidInstance* vgm_hid = inst;
-    return coproc_hid_mouse_scroll(vgm_hid->coproc, delta);
-}
-
-bool hid_vgm_mouse_move(void* inst, int8_t dx, int8_t dy) {
-    VgmHidInstance* vgm_hid = inst;
-    return coproc_hid_mouse_move(vgm_hid->coproc, dx, dy);
-}
-
-bool hid_vgm_consumer_press(void* inst, uint16_t button) {
-    VgmHidInstance* vgm_hid = inst;
-    return coproc_hid_consumer(vgm_hid->coproc, button, true);
-}
-
-bool hid_vgm_consumer_release(void* inst, uint16_t button) {
-    VgmHidInstance* vgm_hid = inst;
-    return coproc_hid_consumer(vgm_hid->coproc, button, false);
-}
-
-bool hid_vgm_release_all(void* inst) {
-    VgmHidInstance* vgm_hid = inst;
-    return coproc_hid_release_all(vgm_hid->coproc);
-}
-
-uint8_t hid_vgm_get_led_state(void* inst) {
-    VgmHidInstance* vgm_hid = inst;
-    return coproc_hid_leds(vgm_hid->coproc);
-}
-
-static const BadUsbHidApi hid_api_vgm = {
-    .adjust_config = hid_vgm_adjust_config,
-    .init = hid_vgm_init,
-    .deinit = hid_vgm_deinit,
-    .set_state_callback = hid_vgm_set_state_callback,
-    .is_connected = hid_vgm_is_connected,
-
-    .kb_press = hid_vgm_kb_press,
-    .kb_release = hid_vgm_kb_release,
-    .mouse_press = hid_vgm_mouse_press,
-    .mouse_release = hid_vgm_mouse_release,
-    .mouse_scroll = hid_vgm_mouse_scroll,
-    .mouse_move = hid_vgm_mouse_move,
-    .consumer_press = hid_vgm_consumer_press,
-    .consumer_release = hid_vgm_consumer_release,
-    .release_all = hid_vgm_release_all,
-    .get_led_state = hid_vgm_get_led_state,
-};
-
 const BadUsbHidApi* bad_usb_hid_get_interface(BadUsbHidInterface interface) {
     if(interface == BadUsbHidInterfaceUsb) {
         return &hid_api_usb;
-    } else if(interface == BadUsbHidInterfaceVgm) {
-        return &hid_api_vgm;
     } else {
         return &hid_api_ble;
     }
-}
-
-const char* bad_usb_hid_get_interface_name(BadUsbHidInterface interface) {
-    static const char* const names[] = {
-        [BadUsbHidInterfaceUsb] = "USB",
-        [BadUsbHidInterfaceBle] = "BLE",
-        [BadUsbHidInterfaceVgm] = "VGM",
-    };
-    return names[interface];
-}
-
-BadUsbHidInterface bad_usb_hid_get_next_interface(BadUsbHidInterface interface) {
-    if(interface == BadUsbHidInterfaceUsb) return BadUsbHidInterfaceBle;
-    if(interface == BadUsbHidInterfaceVgm) return BadUsbHidInterfaceUsb;
-    Coproc* coproc = furi_record_open(RECORD_COPROC);
-    const bool vgm = coproc_supports(coproc, CoprocTaskHidInject);
-    furi_record_close(RECORD_COPROC);
-    return vgm ? BadUsbHidInterfaceVgm : BadUsbHidInterfaceUsb;
 }
 
 void bad_usb_hid_ble_remove_pairing(void) {

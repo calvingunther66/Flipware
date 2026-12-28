@@ -1,6 +1,6 @@
 #include <furi.h>
 #include "imu.h"
-#include <icm42688p/ICM42688P.h>
+#include "ICM42688P/ICM42688P.h"
 
 #define TAG "IMU"
 

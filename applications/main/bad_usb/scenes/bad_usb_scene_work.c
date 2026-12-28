@@ -29,7 +29,10 @@ bool bad_usb_scene_work_on_event(void* context, SceneManagerEvent event) {
             consumed = true;
         } else if(event.event == InputKeyRight) {
             if(bad_usb_view_is_idle_state(app->bad_usb_view)) {
-                bad_usb_set_interface(app, bad_usb_hid_get_next_interface(app->interface));
+                bad_usb_set_interface(
+                    app,
+                    app->interface == BadUsbHidInterfaceBle ? BadUsbHidInterfaceUsb :
+                                                              BadUsbHidInterfaceBle);
                 bad_usb_script_close(app->bad_usb_script);
                 app->bad_usb_script = bad_usb_script_open(
                     app->file_path, &app->interface, &app->script_hid_cfg, false);

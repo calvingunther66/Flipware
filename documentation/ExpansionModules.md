@@ -197,30 +197,6 @@ The module sends only what is asked for: a `CoprocTaskEvents` job has a 4-byte m
 
 `vgm gpio 16 watch` on the CLI shows a pin's edges as they come, and `vgm info` what the module's hello said.
 
-#### Keyboard and mouse
-
-`CoprocTaskHidInject` types and points on the computer that the module's own USB-C port is plugged into. The Flipper's USB port and Bluetooth stay free, so the CLI or qFlipper can go on meanwhile. A job is records of `[type: uint8_t][size: uint16_t][payload]`:
-
-| Type   | Payload                                                                  |
-|--------|--------------------------------------------------------------------------|
-| `0x01` | Press a key: HID keyboard usage (`uint16_t`)                             |
-| `0x02` | Release a key: HID keyboard usage (`uint16_t`)                           |
-| `0x04` | Move the mouse: x, y (`int8_t` each)                                     |
-| `0x05` | Mouse button: 0 left, 1 right, 2 middle; 1 down or 0 up                  |
-| `0x06` | Scroll (`int8_t`)                                                        |
-| `0x07` | Press a media key: HID consumer usage (`uint16_t`)                       |
-| `0x08` | Release everything                                                       |
-| `0x09` | Release a media key: HID consumer usage (`uint16_t`)                     |
-| `0x0A` | Nothing; asks whether a computer is there                                |
-| `0x0B` | Asks for the keyboard's lights: bit 0 Num, 1 Caps, 2 Scroll Lock         |
-
-The result is one byte, `0` if the computer has taken all of it, and with `0x0B` a second one with the lights. `applications/services/coproc/coproc_hid.h` has functions for all of this. On the Flipper, these use it:
-
-- **Bad KB:** choose VGM as the connection, with Right on the script's screen or in its Config. An `ID` line in a script is left out then, because the module has a USB ID of its own.
-- **[VGM] USB Remote** (Apps > GPIO > VGM): the USB and Bluetooth remotes' screens, through the module.
-
-The module also has a motion sensor, which is wired to the Flipper directly and works with any module firmware. All three remotes have an Air Mouse that uses it: point the Flipper to move the pointer.
-
 #### Bus expander
 
 `CoprocTaskBus` puts PWM, I2C, SPI and a UART on the module's breakout pins (RP2040 GPIO 16, 17 and 21 to 29, 3.3 V only). A job is one record or more of `[op: uint8_t][size: uint16_t][payload]`, and its result has a record of `[status: uint8_t][size: uint16_t][data]` for each, in the same order. A record that is refused doesn't stop the ones after it. Numbers are little-endian.
