@@ -10,14 +10,14 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define furi_check(x)      assert(x)
-#define EXT_PATH(p)        "/ext/" p
-#define FURI_LOG_I         shim_log
-#define FURI_LOG_E         shim_log
-#define RECORD_GUI         "gui"
-#define RECORD_STORAGE     "storage"
-#define FuriWaitForever    0xFFFFFFFFU
-#define MIN(a, b)          ((a) < (b) ? (a) : (b))
+#define furi_check(x)   assert(x)
+#define EXT_PATH(p)     "/ext/" p
+#define FURI_LOG_I      shim_log
+#define FURI_LOG_E      shim_log
+#define RECORD_GUI      "gui"
+#define RECORD_STORAGE  "storage"
+#define FuriWaitForever 0xFFFFFFFFU
+#define MIN(a, b)       ((a) < (b) ? (a) : (b))
 
 static inline void shim_log(const char* tag, const char* format, ...) {
     (void)tag;

@@ -110,7 +110,7 @@ class SlotLayoutTests(unittest.TestCase):
             values = dict(
                 re.findall(
                     r'(SLOT_\w+)="(\w+)"',
-                    re.search(rf"slot_{slot} = dict\((.*?)\)", text, re.S)[1],
+                    re.search(rf"slot_{slot} = dict\((.*?)\)", text, re.DOTALL)[1],
                 )
             )
             name = slot.upper()
@@ -120,7 +120,7 @@ class SlotLayoutTests(unittest.TestCase):
 
     def test_library_ids(self):
         text = (ROOT / "firmware.scons").read_text()
-        modules = re.search(r"SLOT_MODULES=\{(.*?)\}", text, re.S)[1]
+        modules = re.search(r"SLOT_MODULES=\{(.*?)\}", text, re.DOTALL)[1]
         header = (
             ROOT / "lib/flipper_application/module_slots/module_slot_i.h"
         ).read_text()

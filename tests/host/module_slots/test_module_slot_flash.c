@@ -24,9 +24,12 @@ static union {
 
 #define SMALL_SLOT (MAIN_PAGES * PAGE)
 #define JOURNAL    ((MAIN_PAGES + SMALL_PAGES) * PAGE)
-#define MODULE_SLOT_AREAS                                          \
-    {{(size_t)flash.bytes, FURI_HAL_FLASH_MODULE_SLOT_MAIN_SIZE}, \
-     {(size_t)flash.bytes + SMALL_SLOT, FURI_HAL_FLASH_MODULE_SLOT_SMALL_SIZE}}
+#define MODULE_SLOT_AREAS                                                            \
+    {                                                                                \
+        {(size_t)flash.bytes, FURI_HAL_FLASH_MODULE_SLOT_MAIN_SIZE}, {               \
+            (size_t) flash.bytes + SMALL_SLOT, FURI_HAL_FLASH_MODULE_SLOT_SMALL_SIZE \
+        }                                                                            \
+    }
 
 #include "../../../lib/flipper_application/module_slots/module_slot.c"
 
@@ -331,8 +334,7 @@ static void factory_reset(void) {
 
 static bool resolve(ModuleSlotId id, uint8_t version) {
     Elf32_Addr address = 0;
-    if(!module_slot_resolve(
-           id, 0x10U + id, &address, api_table, api_table + sizeof(api_table))) {
+    if(!module_slot_resolve(id, 0x10U + id, &address, api_table, api_table + sizeof(api_table))) {
         return false;
     }
     assert(address == 0x1000U * id + version);
@@ -439,8 +441,8 @@ static void test_wrong_address(void) {
     uint8_t* image = make_image(ModuleSlotIdLfRfid, RFID_SIZE, 1);
     ModuleSlotHeader* hdr = (ModuleSlotHeader*)image;
     hdr->load_address -= PAGE;
-    hdr->payload_crc32 = crc32_calc_buffer(
-        0, image + MODULE_SLOT_CRC_START, RFID_SIZE - MODULE_SLOT_CRC_START);
+    hdr->payload_crc32 =
+        crc32_calc_buffer(0, image + MODULE_SLOT_CRC_START, RFID_SIZE - MODULE_SLOT_CRC_START);
     card_put(slot_path(ModuleSlotIdLfRfid), image, RFID_SIZE);
     free(image);
     assert(fails(ModuleSlotIdLfRfid) == ModuleSlotErrorBadFile && flash_ops == 0);

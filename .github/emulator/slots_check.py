@@ -23,8 +23,8 @@ import time
 import zlib
 
 sys.path.insert(0, str(pathlib.Path("scripts").resolve()))
-import check_limit  # noqa: E402
-from files_check import CRASH, Bench, check, results  # noqa: E402
+import check_limit
+from files_check import CRASH, Bench, check, results
 
 FLASH = 0x08000000
 # targets/f7/furi_hal/furi_hal_flash_i.h
