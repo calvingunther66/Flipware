@@ -30,7 +30,7 @@
 #define NICE_FLOR_S_DIR_NAME    EXT_PATH("subghz/assets/nice_flor_s")
 #define ALUTECH_AT_4N_DIR_NAME  EXT_PATH("subghz/assets/alutech_at_4n")
 #define TEST_RANDOM_DIR_NAME    EXT_PATH("unit_tests/subghz/test_random_raw.sub")
-#define TEST_RANDOM_COUNT_PARSE 55
+#define TEST_RANDOM_COUNT_PARSE 326
 #define TEST_TIMEOUT            10000
 
 static SubGhzEnvironment* environment_handler;
@@ -202,7 +202,8 @@ static bool subghz_decoder_test(const char* path, const char* name_decoder) {
     }
 }
 
-// Noise, with the protocols of the firmware only: TEST_RANDOM_COUNT_PARSE is what they make of it
+// Noise, with every protocol of the library in its slot: TEST_RANDOM_COUNT_PARSE is what they
+// make of it
 static bool subghz_decode_random_test(const char* path) {
     subghz_test_decoder_count = 0;
     subghz_test_receiver_and_bundle_free();
