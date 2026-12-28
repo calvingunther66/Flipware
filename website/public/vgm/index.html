@@ -74,7 +74,7 @@
 
     <div id="unsupported" class="panel warn" role="alert" hidden>
       <h2>This browser can't open the VGM USB display port</h2>
-      <p>The browser viewer needs Web Serial, which is available in Chrome, Edge, Opera, and other Chromium browsers on Windows, macOS, Linux, and ChromeOS. You can still use the <a href="/#features">HDMI desktop</a> directly on a monitor or download firmware files from <a href="/releases/">Releases</a>.</p>
+      <p>The browser viewer needs Web Serial, which is available in Chrome, Edge, Opera, and other Chromium browsers on Windows, macOS, Linux, and ChromeOS. In another browser, run <code>scripts/vgm_display.py</code> from the <a href="/docs/vgm-usb-display/#computer-viewer">Flipware repository</a>: it does the same in a window. You can also use the <a href="/#features">HDMI desktop</a> directly on a monitor or download firmware files from <a href="/releases/">Releases</a>.</p>
     </div>
 
     <section class="panel vgm-panel" aria-label="VGM Display Stream">
@@ -158,7 +158,7 @@
 
     <section class="small-print">
       <h2>How it works</h2>
-      <p>Everything runs locally in your browser. This page opens the Video Game Module's second USB-C serial interface (<code>VGM Display</code>) with Web Serial, decodes <code>HELLO</code>, row-diffed RLE <code>ROW</code>, and <code>FRAME</code> packets onto the canvas, and forwards <code>KEY</code>, <code>CLICK</code>, <code>WHEEL</code>, and <code>REFRESH</code> commands back over USB. No screen contents or keystrokes ever leave your computer.</p>
+      <p>Everything runs locally in your browser. This page opens the Video Game Module's second USB-C serial interface (<code>VGM Display</code>) with Web Serial, decodes <code>HELLO</code>, row-diffed RLE <code>ROW</code>, and <code>FRAME</code> packets onto the canvas, and forwards <code>KEY</code>, <code>TEXT</code>, <code>CLICK</code>, <code>WHEEL</code>, and <code>REFRESH</code> commands back over USB. No screen contents or keystrokes ever leave your computer.</p>
     </section>
   </main>
 

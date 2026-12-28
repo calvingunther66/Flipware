@@ -16,13 +16,19 @@ import {
   MSG_KEY,
   MSG_CLICK,
   MSG_WHEEL,
+  MSG_TEXT,
+  TEXT_MAX,
+  CAP_TEXT,
+  CAP_BUTTONS,
   USB_DISPLAY_KEY,
   VgmStreamParser,
   encodeRefresh,
   encodeKey,
   encodeClick,
   encodeWheel,
+  encodeText,
   mapKeyboardEvent,
+  mapTextEvent,
   mapPointerToFramebuffer,
 } from "../public/js/vgm-protocol.js";
 
@@ -40,9 +46,10 @@ function makeDeviceFrame(type, payload) {
   return out;
 }
 
-function makeHelloFrame(w, h, paletteRgb) {
+function makeHelloFrame(w, h, paletteRgb, trailer = []) {
   const count = paletteRgb.length / 3;
-  const payload = new Uint8Array(6 + paletteRgb.length);
+  const payload = new Uint8Array(6 + paletteRgb.length + trailer.length);
+  payload.set(trailer, 6 + paletteRgb.length);
   payload[0] = w & 0xff;
   payload[1] = (w >> 8) & 0xff;
   payload[2] = h & 0xff;
@@ -156,6 +163,92 @@ test("vgm-protocol: maps keyboard events and pointer coordinates cleanly", () =>
   assert.deepEqual(mapPointerToFramebuffer(100, 50, rect, 320, 240), { x: 0, y: 0 });
   assert.deepEqual(mapPointerToFramebuffer(420, 290, rect, 320, 240), { x: 160, y: 120 });
   assert.deepEqual(mapPointerToFramebuffer(900, 900, rect, 320, 240), { x: 319, y: 239 });
+});
+
+test("vgm-protocol: encodes typed text and maps it from key presses", () => {
+  assert.deepEqual([...encodeText("a~")], [0xa5, 0x5a, MSG_TEXT, 0x02, 0x00, 0x61, 0x7e]);
+  assert.equal(encodeText("é\n"), null);
+  // The firmware's receive buffer is 64 bytes, header included.
+  assert.equal(encodeText("x".repeat(200)).length, 5 + TEXT_MAX);
+  assert.equal(5 + TEXT_MAX, 64);
+
+  assert.equal(mapTextEvent({ key: "a" }), "a");
+  assert.equal(mapTextEvent({ key: " " }), " ");
+  assert.equal(mapTextEvent({ key: "Q", shiftKey: true }), "Q");
+  assert.equal(mapTextEvent({ key: "c", ctrlKey: true }), null);
+  assert.equal(mapTextEvent({ key: "c", metaKey: true }), null);
+  assert.equal(mapTextEvent({ key: "a", isComposing: true }), null);
+  for (const key of ["Shift", "F5", "ArrowUp", "é", "Dead"])
+    assert.equal(mapTextEvent({ key }), null);
+  const altGr = {
+    key: "@",
+    ctrlKey: true,
+    altKey: true,
+    getModifierState: (m) => m === "AltGraph",
+  };
+  assert.equal(mapTextEvent(altGr), "@");
+  assert.equal(mapTextEvent({ ...altGr, getModifierState: () => false }), null);
+
+  // Shift holds a key, except for Tab, where it goes back.
+  assert.deepEqual(mapKeyboardEvent({ key: "Escape", shiftKey: true }), {
+    key: USB_DISPLAY_KEY.ESC,
+    longPress: true,
+  });
+});
+
+test("vgm-protocol: reads HELLO's optional version and caps", () => {
+  const parser = new VgmStreamParser();
+  parser.feed(makeHelloFrame(4, 2, [1, 2, 3], [1, CAP_TEXT | CAP_BUTTONS, 0]));
+  assert.deepEqual([parser.version, parser.caps, parser.paletteCount], [1, 3, 1]);
+  parser.feed(makeHelloFrame(4, 2, [1, 2, 3]));
+  assert.deepEqual([parser.version, parser.caps], [0, 0]);
+});
+
+test("/vgm/ sends typed text and the other mouse buttons only to firmware that takes them", async () => {
+  const written = [];
+  let push;
+  const mockPort = {
+    async open() {},
+    async setSignals() {},
+    async close() {},
+    readable: {
+      getReader: () => ({
+        read: () => new Promise((resolve) => (push = (value) => resolve({ value, done: false }))),
+        async cancel() {},
+        releaseLock() {},
+      }),
+    },
+    writable: {
+      getWriter: () => ({ write: async (bytes) => written.push([...bytes]), releaseLock() {} }),
+    },
+  };
+  const { window, $ } = await openVgmPage({
+    serial: { requestPort: async () => mockPort, addEventListener() {} },
+  });
+  $("btn-connect").click();
+  await new Promise((r) => setTimeout(r, 20));
+  const canvas = $("vgm-canvas");
+  const act = () => {
+    written.length = 0;
+    const key = new window.KeyboardEvent("keydown", { key: "h", cancelable: true });
+    canvas.dispatchEvent(key);
+    const at = { clientX: 320, clientY: 240, button: 2, cancelable: true };
+    canvas.dispatchEvent(new window.MouseEvent("auxclick", at));
+    const menu = new window.MouseEvent("contextmenu", at);
+    canvas.dispatchEvent(menu);
+    return [key.defaultPrevented, menu.defaultPrevented];
+  };
+
+  push(makeHelloFrame(320, 240, [0, 0, 0]));
+  await new Promise((r) => setTimeout(r, 5));
+  $("btn-capture-keys").click();
+  assert.deepEqual(act(), [false, false]);
+  assert.deepEqual(written, []);
+
+  push(makeHelloFrame(320, 240, [0, 0, 0], [1, CAP_TEXT | CAP_BUTTONS, 0]));
+  await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(act(), [true, true]);
+  assert.deepEqual(written, [[...encodeText("h")], [...encodeClick(160, 120, 2)]]);
 });
 
 async function openVgmPage({ serial, releases = [], fetchImpl } = {}) {

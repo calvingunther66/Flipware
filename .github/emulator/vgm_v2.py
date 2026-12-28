@@ -62,6 +62,8 @@ def make_module():
             return result
 
     class VgmV2(v.Vgm):
+        offered = (0, 1, 2, TASK_HID, TASK_GPIO, TASK_EVENTS)
+
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
             self.held = 0  # chunks of a job that are not confirmed yet
@@ -75,7 +77,7 @@ def make_module():
             super().handshake(rate)
             self.held = 0
             self.events = set()
-            tasks = sum(1 << t for t in (0, 1, 2, TASK_HID, TASK_GPIO, TASK_EVENTS))
+            tasks = sum(1 << t for t in self.offered)
             hello = (
                 bytes([2, 1, 0, 0])
                 + tasks.to_bytes(4, "little")
