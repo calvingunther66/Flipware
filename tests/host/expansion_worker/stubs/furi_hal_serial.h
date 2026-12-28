@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define FURI_HAL_SERIAL_DMA_BUFFER_SIZE (256u)
+
 typedef enum {
     FuriHalSerialRxEventData = (1 << 0),
     FuriHalSerialRxEventIdle = (1 << 1),

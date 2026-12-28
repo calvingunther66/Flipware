@@ -35,6 +35,7 @@ typedef enum {
 
 typedef enum {
     FuriThreadPriorityLow = 14,
+    FuriThreadPriorityNormal = 16,
 } FuriThreadPriority;
 
 typedef struct FuriThread FuriThread;
@@ -51,6 +52,8 @@ void furi_thread_free(FuriThread* thread);
 void furi_thread_start(FuriThread* thread);
 bool furi_thread_join(FuriThread* thread);
 void furi_thread_set_priority(FuriThread* thread, FuriThreadPriority priority);
+void furi_thread_set_current_priority(FuriThreadPriority priority);
+void furi_thread_yield(void);
 FuriThreadId furi_thread_get_id(FuriThread* thread);
 uint32_t furi_thread_flags_set(FuriThreadId thread_id, uint32_t flags);
 uint32_t furi_thread_flags_wait(uint32_t flags, uint32_t options, uint32_t timeout);
@@ -76,6 +79,7 @@ size_t
     furi_stream_buffer_send(FuriStreamBuffer* buffer, const void* data, size_t size, uint32_t t);
 size_t furi_stream_buffer_receive(FuriStreamBuffer* buffer, void* data, size_t size, uint32_t t);
 
+uint32_t furi_get_tick(void);
 uint32_t furi_ms_to_ticks(uint32_t ms);
 void* furi_record_open(const char* name);
 void furi_record_close(const char* name);
