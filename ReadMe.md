@@ -39,7 +39,8 @@ say which device this firmware runs on.
 Flipware's own VGM firmware, [video-game-module](https://github.com/calvingunther66/video-game-module)
 (branch `feature/idea-list`). You can view and interact with the USB display
 stream in Chromium browsers using the
-[Flipware VGM USB Viewer](https://flipware-fw.dev/vgm/). The VGM firmware is
+[Flipware VGM USB Viewer](https://flipware-fw.dev/vgm/), or in a window of its
+own with `python3 scripts/vgm_display.py`. The VGM firmware is
 not merged into the project's default branch yet, so both features stay in
 preview until Stage 3 of the
 [roadmap](ROADMAP.md#stage-3-the-video-game-module-platform) ships them in a

@@ -4,11 +4,15 @@
 import {
   VGM_USB_FILTERS,
   VgmStreamParser,
+  CAP_TEXT,
+  CAP_BUTTONS,
   encodeRefresh,
   encodeKey,
   encodeClick,
   encodeWheel,
+  encodeText,
   mapKeyboardEvent,
+  mapTextEvent,
   mapPointerToFramebuffer,
 } from "./vgm-protocol.js";
 import { loadReleases } from "./releases-api.js";
@@ -99,7 +103,7 @@ function updateInputHint({ announce = false } = {}) {
     hintText = "Connect a Flipware VGM to stream mouse clicks, scroll wheel, and keyboard input.";
   } else if (keyboardCaptured) {
     hintText =
-      "Keyboard captured: arrow, Enter, Esc, Tab, and Backspace keys stream to the VGM. Press Alt+Shift+E to release keyboard capture.";
+      "Keyboard captured: arrow, Enter, Esc, Tab, and Backspace keys and typed text stream to the VGM; hold Shift for a long press. Press Alt+Shift+E to release keyboard capture.";
   } else {
     hintText =
       "Keyboard not captured (Tab navigates the page). Click the screen, press Enter or Space, or use Capture keys to send keyboard input (Alt+Shift+E to release).";
@@ -598,6 +602,23 @@ function wireEvents() {
     }
   });
 
+  // The middle and right button go to the VGM too, once its firmware takes them.
+  const takesButtons = () => Boolean(writer && parser.caps & CAP_BUTTONS);
+  canvas?.addEventListener("auxclick", (event) => {
+    if (!takesButtons() || (event.button !== 1 && event.button !== 2)) return;
+    event.preventDefault();
+    const rect = canvas.getBoundingClientRect();
+    const pt = mapPointerToFramebuffer(event.clientX, event.clientY, rect, fbWidth, fbHeight);
+    if (pt) sendBytes(encodeClick(pt.x, pt.y, event.button));
+  });
+  canvas?.addEventListener("contextmenu", (event) => {
+    if (takesButtons()) event.preventDefault();
+  });
+  canvas?.addEventListener("mousedown", (event) => {
+    // No autoscroll from the middle button.
+    if (event.button === 1 && takesButtons()) event.preventDefault();
+  });
+
   canvas?.addEventListener("blur", (event) => {
     if (event.relatedTarget === btnCaptureKeys) return;
     if (keyboardCaptured) setKeyboardCaptured(false, { announce: true });
@@ -644,9 +665,16 @@ function wireEvents() {
       return;
     }
     const mapped = mapKeyboardEvent(event);
-    if (!mapped) return;
-    event.preventDefault();
-    sendBytes(encodeKey(mapped.key, mapped.longPress));
+    if (mapped) {
+      event.preventDefault();
+      sendBytes(encodeKey(mapped.key, mapped.longPress));
+      return;
+    }
+    const text = parser.caps & CAP_TEXT ? mapTextEvent(event) : null;
+    if (text) {
+      event.preventDefault();
+      sendBytes(encodeText(text));
+    }
   });
 
   if (typeof navigator !== "undefined" && navigator.serial?.addEventListener) {
