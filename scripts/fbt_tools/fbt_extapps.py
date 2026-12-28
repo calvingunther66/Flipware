@@ -430,6 +430,7 @@ class AppBuilder:
         validator_deps = [
             self.app_env["SDK_DEFINITION"],
             self.app_env.Value(check_app),
+            self.app_env.Value(self.app_env.get("SLOT_MODULES", {})),
         ]
         if (
             _matched_known_api_key(app_artifacts.compact.path)
