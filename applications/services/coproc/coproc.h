@@ -8,17 +8,18 @@
  * to a locally-registered software implementation whenever no module is
  * connected or the task isn't supported.
  *
- * @warning Read this before reaching for it as a performance tool: the link
- * is a 1.8-2 Mbaud stop-and-wait UART (1,843,200 baud with the stock module,
- * 2,000,000 with Flipware's VGM firmware), roughly 20-100x slower per byte
- * than running the same work on the Flipper's own CPU for straightforward
- * per-byte tasks (CRC, hashing, compression). It only pays off for tasks
- * with a small job/result and a large amount of compute per byte
- * transferred (e.g. keyspace search). CoprocTaskCrc32 in particular is
- * wired up purely to exercise the pipeline end-to-end, not as a speed win.
+ * The module can also send events of its own accord (pin edges, keys typed into
+ * the desktop...), see coproc_events_enable().
+ *
+ * @warning Read this before reaching for it as a performance tool: the link is
+ * a 2 Mbaud UART, so a byte takes at least 5 us to cross it, 320 cycles of the
+ * Flipper's own CPU. Work that takes less than that per byte (CRC, hashing,
+ * unpacking) is faster done locally. Offloading pays off for a small job or
+ * result with much computing behind it.
  */
 #pragma once
 
+#include <core/pubsub.h>
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
@@ -51,12 +52,21 @@ typedef enum {
     CoprocTaskCrc32, /**< CRC-32, IEEE 802.3 polynomial. Pipeline smoke test; not a speed win, see warning above. */
     CoprocTaskCompressHeatshrink, /**< Heatshrink LZSS compression. */
     CoprocTaskDecompressHeatshrink, /**< Heatshrink LZSS decompression. */
-    /** Reserved: the VGM firmware already uses id 3 for HID inject
-     * (COPROC_TASK_HID_INJECT). No Flipper-side caller yet; no local fallback. */
+    /** Type and point through the module's own USB port, see CoprocHidCmd.
+     * Events: what is typed and pointed at in the VGM desktop's viewer. */
     CoprocTaskHidInject = 3,
-    /** Remote GPIO expander on the VGM breakout, see CoprocGpioOp. No local
-     * fallback: coproc_run() returns false when no module answers. */
+    /** Remote GPIO expander on the VGM breakout, see CoprocGpioOp.
+     * Events: pin edges. */
     CoprocTaskGpio = 4,
+    /** Used by coproc_events_enable(). Events: job progress,
+     * [u16 job_id LE][u8 percent]. */
+    CoprocTaskEvents = 5,
+    CoprocTaskMotion = 6, /**< Reserved. */
+    CoprocTaskBus = 7, /**< Reserved. */
+    CoprocTaskBench = 8, /**< Reserved. */
+    CoprocTaskDesktop = 9, /**< Reserved. */
+    /* The tasks from CoprocTaskHidInject on act on the module's hardware and
+     * have no local fallback: coproc_run() returns false without a module. */
     CoprocTaskCount,
 } CoprocTaskType;
 
@@ -65,31 +75,30 @@ typedef enum {
  *
  * Sent by a Flipware-compatible expansion module as an unsolicited
  * ExpansionFrameTypeCoproc result frame (job_id = 0, task_type =
- * COPROC_TASK_HELLO, flags = First | Last) after baud-rate negotiation:
- *
- *   [0]      u8  protocol_version  (>= COPROC_PROTOCOL_VERSION)
- *   [1]      u8  fw_major
- *   [2]      u8  fw_minor
- *   [3]      u8  fw_patch
- *   [4..7]   u32 task_mask (LE)    bit N set => CoprocTaskType N supported
- *   [8..9]   u16 max_payload (LE)  maximum reassembled message size in bytes
- *   [10..11] u16 reserved (LE)     0
- *   [12..15] u32 baud_rate (LE)    optional; negotiated link baud rate
+ * COPROC_TASK_HELLO, flags = First | Last) after baud-rate negotiation.
+ * The payload is CoprocCapabilities, little-endian; baud_rate may be missing.
  */
 #define COPROC_TASK_HELLO       (0xFFU)
 #define COPROC_PROTOCOL_VERSION (2U)
 #define COPROC_HELLO_MIN_SIZE   (12U)
 #define COPROC_HELLO_FULL_SIZE  (16U)
 
+/** @brief CoprocCapabilities::features bits */
+#define COPROC_FEATURE_EVENTS (1U << 0) /**< Sends events. */
+#define COPROC_FEATURE_WINDOW (1U << 1) /**< CoprocCapabilities::window counts. */
+
+/** @brief What the connected module can do. */
 typedef struct {
-    uint8_t protocol_version;
+    uint8_t
+        protocol_version; /**< 1: a module from before the hello, see coproc_get_capabilities() */
     uint8_t fw_major;
     uint8_t fw_minor;
     uint8_t fw_patch;
-    uint32_t task_mask;
-    uint16_t max_payload;
-    uint16_t reserved;
-    uint32_t baud_rate;
+    uint32_t task_mask; /**< Bit N set: CoprocTaskType N is supported. */
+    uint16_t max_payload; /**< Biggest job or result, in bytes. */
+    uint8_t window; /**< Coproc chunks that it takes unconfirmed. */
+    uint8_t features; /**< COPROC_FEATURE_* bits. */
+    uint32_t baud_rate; /**< Of the link. */
 } CoprocCapabilities;
 
 /**
@@ -102,7 +111,7 @@ typedef struct {
  * Pins are RP2040 GPIO numbers. The module only accepts its breakout pins,
  * GPIO 16, 17 and 21-29 (ADC on 26-29), and refuses any other pin per record
  * with CoprocGpioStatusBadPin. GPIO 21, 24 and 25 also drive the VGM's RGB
- * LED, so the module's LED status code may overwrite them.
+ * LED, which stays off a pin once its mode has been set.
  *
  * Keep in sync with app/coproc_gpio.h in the VGM firmware.
  */
@@ -113,7 +122,21 @@ typedef enum {
     CoprocGpioOpWrite = 1, /**< arg: 0 = low, else high. Pin must be in output mode. */
     CoprocGpioOpRead = 2, /**< value: 0 or 1 */
     CoprocGpioOpAdc = 3, /**< value: raw 12-bit sample, 3.3 V full scale. Pins 26-29 only. */
+    CoprocGpioOpEdge = 4, /**< arg: CoprocGpioEdge bits to send events for, 0 = none. */
 } CoprocGpioOp;
+
+typedef enum {
+    CoprocGpioEdgeRise = (1 << 0),
+    CoprocGpioEdgeFall = (1 << 1),
+} CoprocGpioEdge;
+
+/**
+ * @brief Records of a CoprocTaskGpio event, oldest first:
+ * [u8 pin][u8 level after the edge][u32 time LE], in microseconds of the
+ * module's own clock. Pin COPROC_GPIO_EDGE_LOST: edges were lost here.
+ */
+#define COPROC_GPIO_EDGE_RECORD_SIZE (6U)
+#define COPROC_GPIO_EDGE_LOST        (0xFFU)
 
 typedef enum {
     CoprocGpioModeInput = 0,
@@ -130,6 +153,27 @@ typedef enum {
     CoprocGpioStatusNoAdc = 4, /**< ADC on a pin without an ADC channel. */
     CoprocGpioStatusNotOutput = 5, /**< Write to a pin that isn't in output mode. */
 } CoprocGpioStatus;
+
+/**
+ * @brief CoprocTaskHidInject wire format.
+ *
+ * Input: records of [u8 CoprocHidCmd][u16 payload length LE][payload]. Output:
+ * one byte, 0 if a computer has taken all of it. Records of an unknown type
+ * are skipped.
+ *
+ * Keep in sync with app/coproc_hid.h in the VGM firmware.
+ */
+typedef enum {
+    CoprocHidCmdKeyPress = 0x01, /**< u16 HID keyboard usage */
+    CoprocHidCmdKeyRelease = 0x02, /**< u16 HID keyboard usage */
+    CoprocHidCmdMouseMove = 0x04, /**< i8 dx, i8 dy */
+    CoprocHidCmdMouseButton = 0x05, /**< u8 button (0 left, 1 right, 2 middle), u8 down */
+    CoprocHidCmdMouseScroll = 0x06, /**< i8 delta */
+    CoprocHidCmdConsumerPress = 0x07, /**< u16 HID consumer usage */
+    CoprocHidCmdReleaseAll = 0x08, /**< none */
+    CoprocHidCmdConsumerRelease = 0x09, /**< u16 HID consumer usage */
+    CoprocHidCmdStatus = 0x0A, /**< none; fails the job if no computer is attached */
+} CoprocHidCmd;
 
 /**
  * @brief Local fallback implementation function type.
@@ -168,6 +212,65 @@ bool coproc_is_available(Coproc* instance);
 bool coproc_supports(Coproc* instance, CoprocTaskType task);
 
 /**
+ * @brief Get what the connected module can do.
+ *
+ * A module that uses 2,000,000 baud without having said hello has Flipware's
+ * firmware from before protocol version 2: protocol_version is 1 then, and
+ * coproc_module_is_outdated() says true.
+ *
+ * @param[in,out] instance pointer to the Coproc instance.
+ * @param[out] out filled in on success.
+ * @returns false if no module is connected, or one that doesn't take jobs
+ *          (with the stock firmware, for example).
+ */
+bool coproc_get_capabilities(Coproc* instance, CoprocCapabilities* out);
+
+/**
+ * @brief Check whether the module's Flipware firmware is too old for this
+ * Flipper's firmware, so that the user should update it.
+ *
+ * @param[in,out] instance pointer to the Coproc instance.
+ * @returns false also if there is no module, or one with the stock firmware.
+ */
+bool coproc_module_is_outdated(Coproc* instance);
+
+/**
+ * @brief A message that the module sent of its own accord.
+ *
+ * task_type is a CoprocTaskType, whose description says what is in `data`.
+ * COPROC_TASK_HELLO: a module has connected and `data` is its
+ * CoprocCapabilities. A module that restarted has forgotten which events were
+ * enabled, so call coproc_events_enable() again then (from another thread).
+ */
+typedef struct {
+    uint8_t task_type;
+    const uint8_t* data; /**< Only valid during the callback. */
+    size_t data_size;
+} CoprocEvent;
+
+/**
+ * @brief Get the pubsub that publishes CoprocEvent.
+ *
+ * The callbacks run on the thread that serves the link. Copy what you need and
+ * return quickly, and don't call into coproc.h from there.
+ */
+FuriPubSub* coproc_get_pubsub(Coproc* instance);
+
+/**
+ * @brief Ask for a task's events, or stop asking.
+ *
+ * Counted: call it once with true and once with false. Without a module it
+ * still counts; see COPROC_TASK_HELLO in CoprocEvent for when one comes.
+ *
+ * @param[in,out] instance pointer to the Coproc instance.
+ * @param[in] task the task whose events are wanted.
+ * @param[in] enable whether they are.
+ * @returns true if a connected module now sends them. Always false with
+ *          enable = false.
+ */
+bool coproc_events_enable(Coproc* instance, CoprocTaskType task, bool enable);
+
+/**
  * @brief Register (or replace) the local software fallback for a task type.
  *
  * @param[in,out] instance pointer to the Coproc instance.
@@ -186,7 +289,7 @@ void coproc_register_fallback(
  *
  * Blocks the calling thread. If a module is connected, attempts to offload
  * the task and waits up to timeout_ms for a result; on any failure (no
- * module, send error, timeout, or the module reporting an error) falls back
+ * module, a job bigger than it takes, send error, timeout, or the module reporting an error) falls back
  * to the registered local implementation for this task, if any, with no
  * further time limit of its own.
  *

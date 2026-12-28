@@ -54,6 +54,7 @@ tag with no section of its own fails the release job.
 - Sub-GHz: `subghz decode_raw` on the USB CLI no longer reboots the Flipper with "out of memory" (#214)
 
 ### Updated
+- CLI: `vgm` is loaded from the SD card, which frees about 1.4 KB of internal flash (#51)
 - NFC: deduplicated MIFARE Classic sector keys in memory and filtered them against the user dictionary in a single sequential scan during key import, reducing worst-case 4K imports from 81 SD scans to at most 2 and skipping dictionary open when no keys are present
 - Sub-GHz: extracted shared Somfy RTS CRC, rolling counter, frame packing, Manchester upload, decoder state machine, and remote parsing helpers from `somfy_keytis.c` and `somfy_telis.c` into `lib/subghz/protocols/somfy_common.{h,c}` (also validating CRC on the newly decoded Keytis frame)
 - Storage: gated `/int` directory checks on folder-creating commands and cached verified `/ext/.int` and `/ext/apps_data/<appid>` existence per SD mount (with automatic invalidation on unmount, remount, format, remove, and rename), eliminating redundant FatFs `f_stat` SPI lookups on repeated `/int` and `/data` operations
@@ -64,6 +65,7 @@ tag with no section of its own fails the release job.
 - The JavaScript engine (mJS, about 41 KB) is back in the firmware, with its 77 `mjs_*` functions exported again, so native apps built for API 87.x that call them (for example Fast JS) load again. JS Runner and the `js` command no longer carry their own copy, which should also free about 41 KB of RAM while a script runs. API 88.2 -> 88.3 (only adds exports). Reverses the mJS half of #119; the Infrared icons stay in the Infrared app.
 
 ### Added
+- VGM: the Flipper and the Video Game Module speak version 2 of the coprocessor protocol: jobs and results move several chunks at a time instead of waiting for each one, and the module can report events such as pin edges on its own (`vgm gpio <pin> watch`). `vgm info` shows the link and says when the module's firmware is too old (#51)
 - Website `/apps/`: enumerate all `/ext/apps/*/` subdirectories over USB RPC to list sideloaded and third-party `.fap` binaries with an Unlisted badge, SD path, Open on Flipper, and Uninstall controls, and keep the Installed view working when the online catalog is unavailable or in GitHub fallback mode
 - NFC: added `Emu Trace` (`OFF`, `ON`, `+Parity`) in `NFC > Debug` (converted to a settings list) with a bounded RAM ring buffer, HAL capture of unanswered reader frames (`40(7)` magic probes, `HALT`, `REQA` to a halted card) and raw RX/TX parity bits, exporting Proxmark3-compatible `.trace` files to `nfc/traces` on emulation exit (#567)
 - Sub-GHz: manual frequency entry in Read and Read RAW Config (when Debug mode is enabled and Hopping is off) and Frequency/Modulation editing in Signal Settings for saved and RAW `.sub` files (ported from Unleashed `unlshd-098`)
