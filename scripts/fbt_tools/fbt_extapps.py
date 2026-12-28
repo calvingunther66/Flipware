@@ -4,6 +4,7 @@ import re
 import stat
 import threading
 from dataclasses import dataclass, field
+from functools import lru_cache
 
 import fastfap
 import SCons.Warnings
@@ -306,8 +307,16 @@ class AppBuilder:
         if self.app.fap_file_assets:
             self.app._assets_dirs = [self.app._appdir.Dir(self.app.fap_file_assets)]
 
+        # Libraries of the module slot that this app needs besides the one in the slot
+        slot_libs = self.app_env.get("SLOT_EMBED_LIBS", {}).get(self.app.appid, [])
+
         self.app_env.Append(
-            LIBS=[*self.app.fap_libs, *self.private_libs, *self.app.fap_libs],
+            LIBS=[
+                *self.app.fap_libs,
+                *self.private_libs,
+                *self.app.fap_libs,
+                *slot_libs,
+            ],
             CPPPATH=[self.app_env.Dir(self.app_work_dir), self.app._appdir],
         )
 
@@ -422,6 +431,8 @@ class AppBuilder:
             self.app_env["SDK_DEFINITION"],
             self.app_env.Value(check_app),
         ]
+        if slot_modules := self.app_env.get("SLOT_MODULES"):
+            validator_deps.append(self.app_env.Value(slot_modules))
         if (
             _matched_known_api_key(app_artifacts.compact.path)
             is _NFC_APP_SOURCE_PREFIXES
@@ -463,6 +474,36 @@ def prepare_app_metadata(target, source, env):
         )
 
 
+def _check_slot_libraries(app_syms, app_path, env):
+    """A module slot holds one library at a time, so an app can't import two that share one."""
+    if not (slot_modules := env.get("SLOT_MODULES")):
+        return
+    layout = env["SLOT_LAYOUT"]
+    csv_path = env["SDK_DEFINITION"].abspath
+    needed = {
+        group
+        for symbol, groups in _get_slot_symbols(csv_path, tuple(slot_modules)).items()
+        if symbol in app_syms
+        for group in groups
+    }
+    if len({layout[group]["SLOT_ORIGIN"] for group in needed}) < len(needed):
+        raise UserError(
+            f"{app_path} imports from {' and '.join(sorted(needed))}, which can't be in "
+            "flash at the same time. Add the smaller one to SLOT_EMBED_LIBS in "
+            "firmware.scons, see documentation/ModuleSlots.md"
+        )
+
+
+@lru_cache(maxsize=None)
+def _get_slot_symbols(csv_path, groups):
+    import audit_slot_imports
+
+    csv_path = pathlib.Path(csv_path)
+    return audit_slot_imports.load_api_symbol_groups(
+        csv_path.parents[2], csv_path, groups=groups
+    )
+
+
 def _validate_app_imports(target, source, env):
     sdk_snapshot = _get_sdk_snapshot(
         env["SDK_DEFINITION"].path, load_version_only=False
@@ -471,6 +512,7 @@ def _validate_app_imports(target, source, env):
     with open(target[0].path) as f:
         for line in f:
             app_syms.add(line.split()[0])
+    _check_slot_libraries(app_syms, source[0].path, env)
     unresolved_syms = app_syms - sdk_snapshot.valid_names
     ignore_syms = []
     matched_key = _matched_known_api_key(source[0].path)

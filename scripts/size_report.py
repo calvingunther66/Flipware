@@ -233,6 +233,8 @@ def build_report(elf, radio_address, target="f7", dfu_size=None, slot_files=None
         report["slot_reserved"] = slot_reserved
         report["slot_start"] = slot_start
         report["slot_end"] = slot_end
+        # Without the split there is one slot
+        report["slot_split"] = values.get("__module_slot_small_start__", slot_end)
     if slot_files:
         report["slots"] = slot_files
     if dfu_size is not None:
@@ -381,7 +383,7 @@ def render_markdown(
 
     row("Image size", current["image_size"], "image_size")
     free_label = (
-        "Free flash below module slot"
+        "Free flash below module slots"
         if current.get("slot_reserved")
         else "Free flash below radio stack"
     )
@@ -394,9 +396,14 @@ def render_markdown(
     if current.get("slot_reserved"):
         slot_cap = current["slot_reserved"]
         out.append(
-            f"| Module slot reserved | {slot_cap:,} B ({_kib(slot_cap)}) | n/a |"
+            f"| Module slots reserved | {slot_cap:,} B ({_kib(slot_cap)}) | n/a |"
         )
+        split = current.get("slot_split", current["slot_end"])
         for slot in current.get("slots", []):
+            if slot.get("load_address", 0) >= split:
+                slot_cap = current["slot_end"] - split
+            else:
+                slot_cap = split - current["slot_start"]
             pct = 100.0 * slot["size"] / slot_cap if slot_cap else 0.0
             out.append(
                 f"| Slot `{slot['name']}` | {slot['size']:,} B / {slot_cap:,} B ({pct:.1f}%) | n/a |"
@@ -553,15 +560,17 @@ def main(argv=None):
             fpath = os.path.join(sdir, fname)
             slot_entry = {"name": fname, "size": os.path.getsize(fpath)}
             with open(fpath, "rb") as sf:
-                hdr = sf.read(24)
-            if len(hdr) == 24:
-                magic, abi_ver, slot_id, img_size, _, _, sym_cnt = struct.unpack(
-                    "<IHHIIII", hdr
+                hdr = sf.read(36)
+            if len(hdr) == 36:
+                # Start of ModuleSlotHeader (module_slot_i.h)
+                magic, abi_ver, slot_id, sym_cnt, load_address = struct.unpack(
+                    "<IHH20xII", hdr
                 )
                 if magic == 0x4C534C46:
                     slot_entry["abi_version"] = abi_ver
                     slot_entry["slot_id"] = slot_id
                     slot_entry["symbol_count"] = sym_cnt
+                    slot_entry["load_address"] = load_address
             slot_files.append(slot_entry)
 
     current = build_report(

@@ -2,6 +2,7 @@
 #include <furi_hal_os.h>
 
 #include <furi.h>
+#include "furi_hal_flash_i.h"
 #include <FreeRTOS.h>
 
 #include <stm32wbxx.h>
@@ -276,6 +277,7 @@ void RCC_IRQHandler(void) {
 }
 
 void NMI_Handler(void) {
+    if(furi_hal_flash_nmi_handler()) return;
     if(LL_RCC_IsActiveFlag_HSECSS()) {
         LL_RCC_ClearFlag_HSECSS();
         FURI_LOG_E(TAG, "HSE CSS fired: resetting system");
