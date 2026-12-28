@@ -111,7 +111,8 @@ jobs:
         # ram: free heap in the big apps and Sub-GHz Read with a phone connected (scripts/ram_headroom_check.py)
         # subghz: Sub-GHz Read decodes recorded remotes and sends one back (scripts/subghz_read_check.py)
         # slots: libraries in flash, after damage and power loss (.github/emulator/slots_check.py)
-        check: [smoke, update, vgm, vgm2, ble, uart, lock, slots, fwbugs, ram, subghz]
+        # menus: every main-menu style loads from the SD card and works (scripts/menu_style_check.py)
+        check: [smoke, update, vgm, vgm2, ble, uart, lock, slots, fwbugs, ram, subghz, menus]
     steps:
       - name: "Checkout code"
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -121,6 +122,8 @@ jobs:
             .github/emulator
             scripts
             applications/debug/unit_tests/resources/unit_tests/subghz
+            applications/main/momentum_app/scenes
+            applications/services/gui/modules
 
       - name: "Get the firmware of the Build run"
         env:

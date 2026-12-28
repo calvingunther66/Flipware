@@ -41,6 +41,7 @@ case "$check" in
     fwbugs) cmd=(python3 scripts/fwbugs_check.py "$fw" --keep) ;;
     ram)    cmd=(python3 "$repo/scripts/ram_headroom_check.py" "$fw" --keep) ;;
     subghz) cmd=(python3 "$repo/scripts/subghz_read_check.py" "$fw" --keep) ;;
+    menus)  cmd=(python3 "$repo/scripts/menu_style_check.py" "$fw" --keep) ;;
     *)
         echo "Unknown check: $check"
         exit 2
