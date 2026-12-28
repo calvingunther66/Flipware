@@ -156,6 +156,21 @@ The `Coprocessor chunk` contents SHALL have the following packed little-endian s
 | `0x09`      | `CoprocTaskDesktop`              | Reserved: the VGM desktop.                                          |
 | `0xFF`      | `COPROC_TASK_HELLO`              | Module capability hello announcement (protocol v2).                 |
 
+#### Which jobs are worth sending
+
+The RP2040 is quicker than the Flipper's own processor, but every byte has to cross the link first. At 2,000,000 baud and 56 bytes of payload in a frame of 67, a byte takes 6 µs, which is about 380 cycles of the Flipper's 64 MHz processor. So a job can only be quicker on the module if the Flipper needs more than 380 cycles for each byte that goes there or comes back.
+
+| Job                            | What the Flipper needs for a byte     | 4,000 bytes over the link alone | Worth sending? |
+|--------------------------------|---------------------------------------|---------------------------------|----------------|
+| CRC-32, SHA-256                | Tens of cycles                        | 24 ms                           | No             |
+| Heatshrink decompression       | Tens of cycles, and the result is bigger than the input | 24 ms and more | No             |
+| Heatshrink compression         | Hundreds of cycles: it searches a window for each byte | 24 ms, and the result comes back | Close, measure it |
+| Parsing JSON or drawing for the Flipper's screen | Tens of cycles      | 24 ms                           | No             |
+| Drawing for HDMI               | The module has to have the data anyway | none extra                     | Yes            |
+| Pins, buses, typing over USB-C | The Flipper doesn't have these        | under 1 ms                      | Yes            |
+
+`vgm speed` on the CLI measures the ones that both sides can do, on your Flipper with your module, and says which side wins. Flipware itself sends no CRC, hash or compression job to the module: only the commands `storage crc32` and `storage heatshrink` do, which are there to test the link. An app that wants to should have a win in `vgm speed` first.
+
 #### Capability negotiation (protocol v2)
 
 To stay 100% backward compatible with stock Video Game Module firmware `0.1.0` (which only understands frame types `0x01..0x05` and drops the link on unknown frame types), the Flipper never sends unsolicited `0x06` frames when a module connects.

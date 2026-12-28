@@ -620,6 +620,21 @@ def checks(firmware, apps):
         _, out = bench.fe("cli", "vgm gpio 16 read")
         check("jobs still work after that", "GPIO 16: 1" in out, out)
 
+        _, out = bench.fe("cli", "vgm speed")
+        ms = r" +\d+\.\d\d ms"
+        check(
+            "the benchmark times every job on both sides",
+            all(
+                re.search(
+                    rf"^{job} *{ms}{ms}  the (VGM|Flipper) wins", out, re.MULTILINE
+                )
+                for job in ("CRC-32", "Compress", "Decompress")
+            )
+            and re.search(rf"^SHA-256 *{ms}  over{ms}", out, re.MULTILINE)
+            and re.search(rf"^Smallest job{ms}", out, re.MULTILINE),
+            out,
+        )
+
         # Buses and PWM, from the CLI
         _, out = bench.fe("cli", "vgm gpio all")
         check(
