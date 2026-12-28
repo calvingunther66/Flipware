@@ -25,6 +25,8 @@ Unconnected pins pick up noise. That is normal, and the app only shows the pins 
 
 Choose the pins, the speed (samples per second), how many samples to take, and what to wait for. "Before it" is the part of the capture that comes before the trigger. OK on **Capture** starts it; **Stop** shows what there is so far.
 
+The fastest speeds are for pins that are close together: 126 MHz for GPIO 16 to 23 or 22 to 29, 63 MHz for a mix from both ends.
+
 Take at least four samples per bit, better ten: 1 MHz for a UART at 115200 baud, 2 or 5 MHz for I2C at 400 kHz.
 
 | Button                 | Waveform                                              |
@@ -61,7 +63,7 @@ The pins 16 to 29 live on HDMI and in the USB viewer (`/vgm/` on the website or 
 
 ## PulseView
 
-Connect the module's USB-C port to a computer. The serial port called `VGM Logic` speaks the protocol of the Raspberry Pi Pico driver: in PulseView, connect to a device, choose **RaspberryPI PICO**, the serial port, and scan. While a computer uses the analyzer, the app says that the module is busy.
+Connect the module's USB-C port to a computer. The serial port called `VGM Logic` speaks the protocol of the Raspberry Pi Pico driver: in PulseView, connect to a device, choose **RaspberryPI PICO**, the serial port, and scan. Take a nightly build of PulseView, because the last release doesn't have that driver. While a computer uses the analyzer, the app says that the module is busy.
 
 ## CLI
 
