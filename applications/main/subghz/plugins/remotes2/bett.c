@@ -1,5 +1,4 @@
 #include "bett.h"
-#include "../subghz_plugin_encoder.h"
 
 #include <lib/subghz/blocks/const.h>
 #include <lib/subghz/blocks/decoder.h>
@@ -84,7 +83,7 @@ const SubGhzProtocol subghz_protocol_bett = {
             SubGhzProtocolFlag_Load | SubGhzProtocolFlag_Save | SubGhzProtocolFlag_Send,
 
     .decoder = &subghz_protocol_bett_decoder,
-    .encoder = SUBGHZ_PLUGIN_ENCODER(subghz_protocol_bett_encoder),
+    .encoder = &subghz_protocol_bett_encoder,
 };
 
 void* subghz_protocol_encoder_bett_alloc(SubGhzEnvironment* environment) {

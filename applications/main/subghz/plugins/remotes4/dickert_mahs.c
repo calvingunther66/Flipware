@@ -1,5 +1,4 @@
 #include "dickert_mahs.h"
-#include "../subghz_plugin_encoder.h"
 
 #include <lib/subghz/blocks/const.h>
 #include <lib/subghz/blocks/decoder.h>
@@ -74,7 +73,7 @@ const SubGhzProtocol subghz_protocol_dickert_mahs = {
             SubGhzProtocolFlag_Load | SubGhzProtocolFlag_Save | SubGhzProtocolFlag_Send,
 
     .decoder = &subghz_protocol_dickert_mahs_decoder,
-    .encoder = SUBGHZ_PLUGIN_ENCODER(subghz_protocol_dickert_mahs_encoder),
+    .encoder = &subghz_protocol_dickert_mahs_encoder,
 };
 
 static void subghz_protocol_encoder_dickert_mahs_parse_buffer(

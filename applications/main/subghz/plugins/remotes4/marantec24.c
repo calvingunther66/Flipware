@@ -1,5 +1,4 @@
 #include "marantec24.h"
-#include "../subghz_plugin_encoder.h"
 #include <lib/subghz/blocks/const.h>
 #include <lib/subghz/blocks/decoder.h>
 #include <lib/subghz/blocks/encoder.h>
@@ -72,7 +71,7 @@ const SubGhzProtocol subghz_protocol_marantec24 = {
             SubGhzProtocolFlag_Load | SubGhzProtocolFlag_Save | SubGhzProtocolFlag_Send,
 
     .decoder = &subghz_protocol_marantec24_decoder,
-    .encoder = SUBGHZ_PLUGIN_ENCODER(subghz_protocol_marantec24_encoder),
+    .encoder = &subghz_protocol_marantec24_encoder,
 };
 
 void* subghz_protocol_encoder_marantec24_alloc(SubGhzEnvironment* environment) {

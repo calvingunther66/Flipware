@@ -1,5 +1,4 @@
 #include "ido.h"
-#include "../subghz_plugin_encoder.h"
 
 #include <lib/subghz/blocks/const.h>
 #include <lib/subghz/blocks/decoder.h>
@@ -68,7 +67,7 @@ const SubGhzProtocol subghz_protocol_ido = {
             SubGhzProtocolFlag_Save,
 
     .decoder = &subghz_protocol_ido_decoder,
-    .encoder = SUBGHZ_PLUGIN_ENCODER(subghz_protocol_ido_encoder),
+    .encoder = &subghz_protocol_ido_encoder,
 };
 
 void* subghz_protocol_decoder_ido_alloc(SubGhzEnvironment* environment) {

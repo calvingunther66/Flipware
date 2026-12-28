@@ -1,5 +1,4 @@
 #include "megacode.h"
-#include "../subghz_plugin_encoder.h"
 
 #include <lib/subghz/blocks/const.h>
 #include <lib/subghz/blocks/decoder.h>
@@ -80,7 +79,7 @@ const SubGhzProtocol subghz_protocol_megacode = {
             SubGhzProtocolFlag_Load | SubGhzProtocolFlag_Save | SubGhzProtocolFlag_Send,
 
     .decoder = &subghz_protocol_megacode_decoder,
-    .encoder = SUBGHZ_PLUGIN_ENCODER(subghz_protocol_megacode_encoder),
+    .encoder = &subghz_protocol_megacode_encoder,
 };
 
 void* subghz_protocol_encoder_megacode_alloc(SubGhzEnvironment* environment) {

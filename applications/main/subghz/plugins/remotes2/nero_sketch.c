@@ -1,5 +1,4 @@
 #include "nero_sketch.h"
-#include "../subghz_plugin_encoder.h"
 
 #include <lib/subghz/blocks/const.h>
 #include <lib/subghz/blocks/decoder.h>
@@ -69,7 +68,7 @@ const SubGhzProtocol subghz_protocol_nero_sketch = {
             SubGhzProtocolFlag_Load | SubGhzProtocolFlag_Save | SubGhzProtocolFlag_Send,
 
     .decoder = &subghz_protocol_nero_sketch_decoder,
-    .encoder = SUBGHZ_PLUGIN_ENCODER(subghz_protocol_nero_sketch_encoder),
+    .encoder = &subghz_protocol_nero_sketch_encoder,
 };
 
 void* subghz_protocol_encoder_nero_sketch_alloc(SubGhzEnvironment* environment) {

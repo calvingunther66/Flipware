@@ -1,5 +1,4 @@
 #include "honeywell_wdb.h"
-#include "../subghz_plugin_encoder.h"
 
 #include <lib/subghz/blocks/const.h>
 #include <lib/subghz/blocks/decoder.h>
@@ -80,7 +79,7 @@ const SubGhzProtocol subghz_protocol_honeywell_wdb = {
             SubGhzProtocolFlag_Send,
 
     .decoder = &subghz_protocol_honeywell_wdb_decoder,
-    .encoder = SUBGHZ_PLUGIN_ENCODER(subghz_protocol_honeywell_wdb_encoder),
+    .encoder = &subghz_protocol_honeywell_wdb_encoder,
 
     .filter = SubGhzProtocolFilter_Sensors,
 };

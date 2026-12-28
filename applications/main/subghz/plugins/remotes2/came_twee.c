@@ -1,5 +1,4 @@
 #include "came_twee.h"
-#include "../subghz_plugin_encoder.h"
 #include <lib/toolbox/manchester_decoder.h>
 #include <lib/toolbox/manchester_encoder.h>
 #include <lib/subghz/blocks/const.h>
@@ -102,7 +101,7 @@ const SubGhzProtocol subghz_protocol_came_twee = {
             SubGhzProtocolFlag_Load | SubGhzProtocolFlag_Save | SubGhzProtocolFlag_Send,
 
     .decoder = &subghz_protocol_came_twee_decoder,
-    .encoder = SUBGHZ_PLUGIN_ENCODER(subghz_protocol_came_twee_encoder),
+    .encoder = &subghz_protocol_came_twee_encoder,
 };
 
 void* subghz_protocol_encoder_came_twee_alloc(SubGhzEnvironment* environment) {

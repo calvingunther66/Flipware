@@ -1,5 +1,4 @@
 #include "hormann.h"
-#include "../subghz_plugin_encoder.h"
 
 #include <lib/subghz/blocks/const.h>
 #include <lib/subghz/blocks/decoder.h>
@@ -73,7 +72,7 @@ const SubGhzProtocol subghz_protocol_hormann = {
             SubGhzProtocolFlag_Send,
 
     .decoder = &subghz_protocol_hormann_decoder,
-    .encoder = SUBGHZ_PLUGIN_ENCODER(subghz_protocol_hormann_encoder),
+    .encoder = &subghz_protocol_hormann_encoder,
 };
 
 void* subghz_protocol_encoder_hormann_alloc(SubGhzEnvironment* environment) {

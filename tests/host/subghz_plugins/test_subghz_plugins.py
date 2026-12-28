@@ -32,26 +32,19 @@ def parse_table():
         names[match.group(1)] = re.findall(r'"([^"]*)"', match.group(2))
     rows = []
     for match in re.finditer(
-        r'\{\s*"(\w+)",\s*"([\w.]+)",\s*(NULL|"[\w.]+"),\s*'
+        r'\{\s*"(\w+)",\s*"([\w.]+)",\s*'
         r"(SubGhzProtocolFlag_(?:AM|FM)(?:\s*\|\s*SubGhzProtocolFlag_(?:AM|FM))*),\s*"
-        r"([\w\s|]+?),\s*(\w+)_names,",
+        r"(\w+)_names,",
         text,
     ):
-        mods = re.findall(r"SubGhzProtocolFlag_(AM|FM)", match.group(4))
-        bands = match.group(5)
-        bands = bands.replace("BANDS_ALL", "SubGhzProtocolFlag_315 | BANDS_EU")
-        bands = bands.replace(
-            "BANDS_EU", "SubGhzProtocolFlag_433 | SubGhzProtocolFlag_868"
-        )
+        mods = re.findall(r"SubGhzProtocolFlag_(AM|FM)", match.group(3))
         rows.append(
             {
                 "id": match.group(1),
                 "file": match.group(2),
-                "file_rx": None if match.group(3) == "NULL" else match.group(3)[1:-1],
                 "modulation": mods,
-                "bands": set(re.findall(r"SubGhzProtocolFlag_(315|433|868)", bands)),
-                "names": names.get(match.group(6)),
-                "names_var": match.group(6),
+                "names": names.get(match.group(4)),
+                "names_var": match.group(4),
             }
         )
     return rows
@@ -68,7 +61,6 @@ def parse_fam():
             "entry": re.search(r'entry_point="([^"]+)"', block).group(1),
             "sources": re.findall(r'"(plugins/[^"]+)"', block),
             "embedded": "fal_embedded=True" in block,
-            "rx_only": '"SUBGHZ_PLUGIN_RX_ONLY"' in block,
             "type_plugin": "FlipperAppType.PLUGIN" in block,
             "requires": re.search(r'requires=\["([^"]+)"\]', block).group(1),
         }
@@ -106,22 +98,6 @@ def main():
         if f"plugins/{bundle}/*.c" not in app["sources"]:
             fail(f"{bundle}: {appid} does not build plugins/{bundle}/*.c")
 
-        if app["rx_only"]:
-            fail(f"{bundle}: {appid} is built without encoders")
-
-        # The receive-only build is the same plugin with one define more
-        rx = apps.get(f"{appid}_rx")
-        if (rx is not None) != (row["file_rx"] is not None):
-            fail(f"{bundle}: table file_rx {row['file_rx']} but App {appid}_rx: {rx}")
-        if rx:
-            if row["file_rx"] != f"{appid}_rx.fal":
-                fail(f"{bundle}: table file_rx {row['file_rx']} is not {appid}_rx.fal")
-            if rx != {**app, "rx_only": True}:
-                fail(f"{bundle}: {appid}_rx is not {appid} with SUBGHZ_PLUGIN_RX_ONLY")
-            for source in sorted((PLUGINS / bundle).glob("*.c")):
-                if re.search(r"\.encoder = &", source.read_text()):
-                    fail(f"{source.name}: .encoder does not use SUBGHZ_PLUGIN_ENCODER")
-
         # Entry point is defined by the bundle source
         plugin_dir = PLUGINS / bundle
         if not plugin_dir.is_dir():
@@ -158,19 +134,6 @@ def main():
             fail(
                 f"{bundle}: entry point lists {sorted(listed)}, sources define {sorted(defined_protocols)}"
             )
-
-        # The bundle is loaded first in a band that each of its protocols uses
-        for source in sorted(plugin_dir.glob("*.c")):
-            for symbol, body in re.findall(
-                r"^const SubGhzProtocol (\w+) = \{(.*?)^\};",
-                source.read_text(),
-                re.M | re.S,
-            ):
-                flags = set(re.findall(r"SubGhzProtocolFlag_(315|433|868)", body))
-                if flags and not flags & row["bands"]:
-                    fail(
-                        f"{bundle}: {symbol} is for {flags}, the bundle for {row['bands']}"
-                    )
 
         for name in row["names"]:
             if name in seen_names:

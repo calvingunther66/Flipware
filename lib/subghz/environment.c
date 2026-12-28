@@ -146,7 +146,7 @@ void subghz_environment_reset_keeloq(SubGhzEnvironment* instance) {
     subghz_keystore_reset_kl(instance->keystore);
 }
 
-// Protocol bundles only, and of those not the receive-only builds ("_rx") the app also has
+// Protocol bundles only. "_rx" ones may be left on the SD card from an earlier version
 static bool subghz_environment_is_bundle(const char* name) {
     size_t len = strlen(name);
     return len > 7 && strncmp(name, "subghz_plugin_", 14) == 0 &&
