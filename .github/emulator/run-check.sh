@@ -34,6 +34,7 @@ case "$check" in
     update) cmd=(python3 scripts/update_check.py "$fw" --keep) ;;
     vgm)    cmd=(python3 scripts/vgm_check.py "$fw" --coproc) ;;
     vgm2)   cmd=(python3 "$here/vgm_v2.py" "$fw") ;;
+    bench)  cmd=(python3 "$here/vgm_bench.py" "$fw") ;;
     ble)    cmd=(python3 scripts/ble_check.py "$fw" --keep) ;;
     uart)   cmd=(python3 scripts/uart_check.py "$fw" --keep) ;;
     lock)   cmd=(python3 scripts/lock_check.py "$fw" --keep) ;;

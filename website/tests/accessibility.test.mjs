@@ -472,7 +472,7 @@ test("docs heading anchors omit aria-hidden on links and expose non-empty aria-l
   const docsArticlePages = pages.filter(
     (p) => p.file.startsWith("docs/") && p.file !== "docs/index.html",
   );
-  assert.equal(docsArticlePages.length, 15, "expected 15 generated docs article pages");
+  assert.equal(docsArticlePages.length, 16, "expected 16 generated docs article pages");
 
   let totalAnchors = 0;
 
@@ -1410,7 +1410,7 @@ test("generic containers (div/span) across all pages never carry aria-label or a
 
 test("docs pages give #nav-toggle and #docs-sidebar-toggle distinct non-empty accessible names", () => {
   const docsPages = pages.filter((p) => p.file === "docs/index.html" || p.file.startsWith("docs/"));
-  assert.equal(docsPages.length, 16, "expected 16 generated docs pages");
+  assert.equal(docsPages.length, 17, "expected 17 generated docs pages");
 
   const getAccessibleName = (el) =>
     (el.getAttribute("aria-label") || el.textContent || "").replace(/\s+/g, " ").trim();
