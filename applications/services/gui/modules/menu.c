@@ -75,6 +75,11 @@ static const char* const menu_style_plugin_names[MenuStyleCount] = {
     [MenuStyleCompact] = "menu_style_compact",
     [MenuStyleMNTM] = "menu_style_mntm",
     [MenuStyleCoverFlow] = "menu_style_coverflow",
+    [MenuStyleGrid] = "menu_style_grid",
+    [MenuStyleMacintosh] = "menu_style_macintosh",
+    [MenuStyle3D] = "menu_style_3d",
+    [MenuStyleTerminal] = "menu_style_terminal",
+    [MenuStyleEurocorp] = "menu_style_eurocorp",
 };
 
 static void menu_process_up(Menu* menu);
