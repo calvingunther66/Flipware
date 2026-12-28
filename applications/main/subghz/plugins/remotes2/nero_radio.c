@@ -1,4 +1,5 @@
 #include "nero_radio.h"
+#include "../subghz_plugin_encoder.h"
 
 #include <lib/subghz/blocks/const.h>
 #include <lib/subghz/blocks/decoder.h>
@@ -69,7 +70,7 @@ const SubGhzProtocol subghz_protocol_nero_radio = {
             SubGhzProtocolFlag_Load | SubGhzProtocolFlag_Save | SubGhzProtocolFlag_Send,
 
     .decoder = &subghz_protocol_nero_radio_decoder,
-    .encoder = &subghz_protocol_nero_radio_encoder,
+    .encoder = SUBGHZ_PLUGIN_ENCODER(subghz_protocol_nero_radio_encoder),
 };
 
 void* subghz_protocol_encoder_nero_radio_alloc(SubGhzEnvironment* environment) {

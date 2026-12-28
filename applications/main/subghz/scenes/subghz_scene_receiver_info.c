@@ -106,7 +106,7 @@ void subghz_scene_receiver_info_on_enter(void* context) {
         subghz->subghz_receiver_info, subghz_scene_receiver_info_callback, subghz);
 
     subghz_scene_receiver_info_draw_view(subghz);
-    view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdReceiverInfo);
+    subghz_switch_to_view(subghz, SubGhzViewIdReceiverInfo);
 
     if(!subghz_history_full(subghz->history) &&
        !scene_manager_has_previous_scene(subghz->scene_manager, SubGhzSceneDecodeRAW)) {

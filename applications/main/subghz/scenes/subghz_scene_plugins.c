@@ -100,7 +100,7 @@ void subghz_scene_plugins_on_enter(void* context) {
     subghz_scene_plugins_refresh(subghz);
     variable_item_list_set_selected_item(variable_item_list, 0);
 
-    view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdVariableItemList);
+    subghz_switch_to_view(subghz, SubGhzViewIdVariableItemList);
 }
 
 bool subghz_scene_plugins_on_event(void* context, SceneManagerEvent event) {

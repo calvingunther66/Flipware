@@ -195,7 +195,7 @@ static void subghz_scene_add_to_history_callback(
                 for(uint16_t i = idx; i > 0; i--) {
                     i--; // Iterating in reverse with off by one
                     if(subghz_history_get_hash_data(subghz->history, i) == hash_data &&
-                       subghz_history_get_protocol(subghz->history, i) == decoder_base->protocol) {
+                       subghz_history_is_protocol(subghz->history, i, decoder_base->protocol)) {
                         // Remove previous instance and update menu index
                         subghz_history_delete_item(subghz->history, i);
                         subghz_view_receiver_delete_item(subghz->subghz_receiver, i);
@@ -261,6 +261,18 @@ static void subghz_scene_add_to_history_callback(
     subghz_receiver_reset(receiver);
     furi_string_free(item_name);
     furi_string_free(item_time);
+}
+
+static void subghz_scene_receiver_rx_start(SubGhz* subghz) {
+    subghz_txrx_rx_start(subghz->txrx);
+
+    //to use a universal decoder, we are looking for a link to it
+    furi_check(
+        subghz_txrx_load_decoder_by_name_protocol(subghz->txrx, SUBGHZ_PROTOCOL_BIN_RAW_NAME));
+    if((subghz->filter & SubGhzProtocolFlag_BinRAW) == 0) {
+        subghz_protocol_decoder_bin_raw_free_buffers(
+            (SubGhzProtocolDecoderBinRAW*)subghz_txrx_get_decoder(subghz->txrx));
+    }
 }
 
 void subghz_scene_receiver_on_enter(void* context) {
@@ -359,22 +371,15 @@ void subghz_scene_receiver_on_enter(void* context) {
         subghz->repeater_bin_raw_was_off = false;
     }
 
-    subghz_txrx_rx_start(subghz->txrx);
+    subghz_txrx_plugins_load(subghz->txrx);
+    subghz_scene_receiver_rx_start(subghz);
     subghz_view_receiver_set_idx_menu(subghz->subghz_receiver, subghz->idx_menu_chosen);
-
-    //to use a universal decoder, we are looking for a link to it
-    furi_check(
-        subghz_txrx_load_decoder_by_name_protocol(subghz->txrx, SUBGHZ_PROTOCOL_BIN_RAW_NAME));
-    if((subghz->filter & SubGhzProtocolFlag_BinRAW) == 0) {
-        subghz_protocol_decoder_bin_raw_free_buffers(
-            (SubGhzProtocolDecoderBinRAW*)subghz_txrx_get_decoder(subghz->txrx));
-    }
 
     subghz_scene_receiver_update_statusbar(subghz);
 
     subghz_view_receiver_set_lock(subghz->subghz_receiver, subghz_is_locked(subghz));
 
-    view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdReceiver);
+    subghz_switch_to_view(subghz, SubGhzViewIdReceiver);
 }
 
 bool subghz_scene_receiver_on_event(void* context, SceneManagerEvent event) {
@@ -477,7 +482,7 @@ bool subghz_scene_receiver_on_event(void* context, SceneManagerEvent event) {
             subghz_txrx_stop(subghz->txrx);
             subghz_history_delete_item(
                 subghz->history, subghz_history_get_last_index(subghz->history) - 1);
-            subghz_txrx_rx_start(subghz->txrx);
+            subghz_scene_receiver_rx_start(subghz);
             subghz_txrx_hopper_unpause(subghz->txrx);
             subghz_rx_key_state_set(subghz, SubGhzRxKeyStateStart);
             subghz->state_notifications = SubGhzNotificationStateRx;
@@ -502,7 +507,7 @@ bool subghz_scene_receiver_on_event(void* context, SceneManagerEvent event) {
         case SubGhzCustomEventViewReceiverOKRelease:
             if(subghz_rx_key_state_get(subghz) == SubGhzRxKeyStateTX) {
                 subghz_txrx_stop(subghz->txrx);
-                subghz_txrx_rx_start(subghz->txrx);
+                subghz_scene_receiver_rx_start(subghz);
                 subghz_txrx_hopper_unpause(subghz->txrx);
                 subghz_rx_key_state_set(subghz, SubGhzRxKeyStateStart);
                 subghz->state_notifications = SubGhzNotificationStateRx;

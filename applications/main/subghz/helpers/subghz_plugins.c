@@ -14,9 +14,11 @@
 #define SUBGHZ_PLUGINS_PATH_FORMAT       EXT_PATH("apps_assets/subghz/plugins/%s")
 // One bundle id per line; bundles listed there are never loaded (saves RAM)
 #define SUBGHZ_PLUGINS_DISABLED_FILE     EXT_PATH("subghz/assets/disabled_plugins.txt")
-// Free heap left after loading a bundle so SubGhzReceiver, SubGhzWorker,
-// active RPC/screen-stream sessions, and >= 10 KiB capture headroom remain.
+// Free heap left after loading bundles for receiving: the receiver's decoders, the worker and
+// room for captures (more than SUBGHZ_HISTORY_FREE_HEAP) come out of it
 #define SUBGHZ_PLUGINS_HEAP_RESERVE      (28 * 1024)
+// The same for one bundle that a file or a captured signal asks for
+#define SUBGHZ_PLUGINS_HEAP_RESERVE_ONE  (14 * 1024)
 // Only the loaded sections are copied to RAM, about half of the file (measured on a device:
 // ws1.fal is 25.8 KB and costs about 9 KB). This is a cheap check before loading; the real
 // check is on the heap that is left after the load (see subghz_plugins_load_slot)
@@ -26,9 +28,11 @@ typedef struct {
     PluginManager* manager;
     const SubGhzProtocolPlugin* plugin;
     bool loaded;
+    bool rx_only; // loaded without its encoders
     bool wanted; // by the modulation, last time select() ran
     bool pinned; // loaded for a single protocol, stays until free
     bool disabled;
+    bool built_in; // the firmware has these protocols, nothing to load
     SubGhzPluginSkipReason skip_reason;
 } SubGhzPluginSlot;
 
@@ -39,6 +43,7 @@ struct SubGhzPlugins {
     const SubGhzProtocol** items;
     size_t skipped;
     SubGhzPluginsModulation last_modulation;
+    SubGhzProtocolFlag last_band;
     bool has_selected;
     bool has_low_heap;
     size_t low_heap_free;
@@ -112,6 +117,7 @@ static void subghz_plugins_rebuild_registry(SubGhzPlugins* instance) {
 static bool subghz_plugins_fits_in_heap(
     Storage* storage,
     const char* path,
+    size_t reserve,
     SubGhzPluginSkipReason* reason) {
     FileInfo info;
     bool ok = storage_common_stat(storage, path, &info) == FSE_OK;
@@ -120,9 +126,8 @@ static bool subghz_plugins_fits_in_heap(
         *reason = SubGhzPluginSkipReasonMissing;
         return false;
     }
-    size_t need = info.size / SUBGHZ_PLUGINS_HEAP_FILE_DIVISOR + SUBGHZ_PLUGINS_HEAP_RESERVE;
-    if(memmgr_get_free_heap() < need ||
-       memmgr_heap_get_max_free_block() < (SUBGHZ_PLUGINS_HEAP_RESERVE - 4096U)) {
+    size_t need = info.size / SUBGHZ_PLUGINS_HEAP_FILE_DIVISOR + reserve;
+    if(memmgr_get_free_heap() < need || memmgr_heap_get_max_free_block() < (reserve - 4096U)) {
         FURI_LOG_W(
             TAG,
             "Not enough memory for %s: %zu free (max block %zu), %zu needed",
@@ -137,16 +142,26 @@ static bool subghz_plugins_fits_in_heap(
     return true;
 }
 
-static bool subghz_plugins_load_slot(SubGhzPlugins* instance, Storage* storage, size_t index) {
+static bool subghz_plugins_load_slot(
+    SubGhzPlugins* instance,
+    Storage* storage,
+    size_t index,
+    bool rx_only,
+    size_t reserve) {
     SubGhzPluginSlot* slot = &instance->slots[index];
     furi_assert(!slot->loaded);
 
-    FuriString* path =
-        furi_string_alloc_printf(SUBGHZ_PLUGINS_PATH_FORMAT, subghz_plugin_bundles[index].file);
+    const SubGhzPluginBundle* bundle = &subghz_plugin_bundles[index];
+    rx_only = rx_only && bundle->file_rx;
+    FuriString* path = furi_string_alloc_printf(
+        SUBGHZ_PLUGINS_PATH_FORMAT, rx_only ? bundle->file_rx : bundle->file);
     bool loaded = false;
     SubGhzPluginSkipReason skip_reason = SubGhzPluginSkipReasonNone;
     do {
-        if(!subghz_plugins_fits_in_heap(storage, furi_string_get_cstr(path), &skip_reason)) break;
+        if(!subghz_plugins_fits_in_heap(
+               storage, furi_string_get_cstr(path), reserve, &skip_reason)) {
+            break;
+        }
 
         slot->manager = plugin_manager_alloc(
             SUBGHZ_PROTOCOL_PLUGIN_APP_ID,
@@ -156,9 +171,8 @@ static bool subghz_plugins_load_slot(SubGhzPlugins* instance, Storage* storage, 
             plugin_manager_load_single(slot->manager, furi_string_get_cstr(path));
         if(error != PluginManagerErrorNone) {
             FURI_LOG_E(TAG, "Failed to load %s (error %d)", furi_string_get_cstr(path), error);
-            skip_reason = (memmgr_get_free_heap() < SUBGHZ_PLUGINS_HEAP_RESERVE) ?
-                              SubGhzPluginSkipReasonLowHeap :
-                              SubGhzPluginSkipReasonMissing;
+            skip_reason = (memmgr_get_free_heap() < reserve) ? SubGhzPluginSkipReasonLowHeap :
+                                                               SubGhzPluginSkipReasonMissing;
             break;
         }
         slot->plugin = plugin_manager_get_ep(slot->manager, 0);
@@ -167,11 +181,11 @@ static bool subghz_plugins_load_slot(SubGhzPlugins* instance, Storage* storage, 
             break;
         }
         // The estimate above can be off, so the heap that is really left decides
-        if(memmgr_get_free_heap() < SUBGHZ_PLUGINS_HEAP_RESERVE) {
+        if(memmgr_get_free_heap() < reserve) {
             FURI_LOG_W(
                 TAG,
                 "%s left only %zu bytes of heap, unloading it",
-                subghz_plugin_bundles[index].id,
+                bundle->id,
                 memmgr_get_free_heap());
             skip_reason = SubGhzPluginSkipReasonLowHeap;
             break;
@@ -181,11 +195,13 @@ static bool subghz_plugins_load_slot(SubGhzPlugins* instance, Storage* storage, 
 
     if(loaded) {
         slot->loaded = true;
+        slot->rx_only = rx_only;
         slot->skip_reason = SubGhzPluginSkipReasonNone;
         FURI_LOG_I(
             TAG,
-            "Loaded %s: %zu protocols, %zu bytes heap left",
-            subghz_plugin_bundles[index].id,
+            "Loaded %s%s: %zu protocols, %zu bytes heap left",
+            bundle->id,
+            rx_only ? " (receive)" : "",
             slot->plugin->count,
             memmgr_get_free_heap());
     } else {
@@ -212,6 +228,11 @@ SubGhzPlugins* subghz_plugins_alloc(const SubGhzProtocolRegistry* base) {
     SubGhzPlugins* instance = malloc(sizeof(SubGhzPlugins));
     memset(instance, 0, sizeof(SubGhzPlugins));
     instance->base = base;
+    for(size_t i = 0; i < subghz_plugin_bundle_count; i++) {
+        instance->slots[i].built_in = subghz_protocol_registry_get_by_name(
+                                          base, subghz_plugin_bundles[i].protocol_names[0]) !=
+                                      NULL;
+    }
     subghz_plugins_read_disabled(instance);
     subghz_plugins_rebuild_registry(instance);
     return instance;
@@ -236,12 +257,29 @@ SubGhzPluginsModulation subghz_plugins_modulation_for_preset(const char* preset_
     return SubGhzPluginsModulationAM;
 }
 
-bool subghz_plugins_select(SubGhzPlugins* instance, SubGhzPluginsModulation modulation) {
+SubGhzProtocolFlag subghz_plugins_band(uint32_t frequency) {
+    if(frequency == 0) {
+        return SubGhzProtocolFlag_315 | SubGhzProtocolFlag_433 | SubGhzProtocolFlag_868;
+    }
+    if(frequency < 430000000) return SubGhzProtocolFlag_315;
+    if(frequency < 500000000) return SubGhzProtocolFlag_433;
+    return SubGhzProtocolFlag_868;
+}
+
+bool subghz_plugins_select(
+    SubGhzPlugins* instance,
+    SubGhzPluginsModulation modulation,
+    uint32_t frequency) {
     furi_check(instance);
     const SubGhzProtocolFlag wanted_flag =
         modulation == SubGhzPluginsModulationFM ? SubGhzProtocolFlag_FM : SubGhzProtocolFlag_AM;
-    const bool modulation_changed = !instance->has_selected ||
-                                    (modulation != instance->last_modulation);
+    const SubGhzProtocolFlag band = subghz_plugins_band(frequency);
+    const bool selection_changed = !instance->has_selected ||
+                                   (modulation != instance->last_modulation) ||
+                                   (band != instance->last_band);
+    // A bundle for another band only gives way when one for this band could not be loaded
+    const bool make_room = instance->has_selected && band != instance->last_band &&
+                           instance->has_low_heap;
     bool changed = false;
     bool unloaded_any = false;
     instance->skipped = 0;
@@ -249,8 +287,11 @@ bool subghz_plugins_select(SubGhzPlugins* instance, SubGhzPluginsModulation modu
     // Unload first, so the memory is there for the ones to come
     for(size_t i = 0; i < subghz_plugin_bundle_count; i++) {
         SubGhzPluginSlot* slot = &instance->slots[i];
-        slot->wanted = (subghz_plugin_bundles[i].modulation & wanted_flag) != 0;
-        if(slot->loaded && !slot->pinned && (!slot->wanted || slot->disabled)) {
+        slot->wanted = !slot->built_in && (subghz_plugin_bundles[i].modulation & wanted_flag) != 0;
+        const bool out_of_band = (subghz_plugin_bundles[i].bands & band) == 0;
+        const bool with_encoders = subghz_plugin_bundles[i].file_rx && !slot->rx_only;
+        if(slot->loaded && !slot->pinned &&
+           (!slot->wanted || slot->disabled || with_encoders || (make_room && out_of_band))) {
             subghz_plugins_unload_slot(slot);
             unloaded_any = true;
             changed = true;
@@ -263,11 +304,15 @@ bool subghz_plugins_select(SubGhzPlugins* instance, SubGhzPluginsModulation modu
     }
 
     const bool reprobe_low_heap =
-        modulation_changed || unloaded_any ||
+        selection_changed || unloaded_any ||
         (instance->has_low_heap && memmgr_get_free_heap() > instance->low_heap_free);
     bool any_low_heap = false;
     Storage* storage = NULL;
-    for(size_t i = 0; i < subghz_plugin_bundle_count; i++) {
+    // Bundles for this band first, then the others
+    for(size_t n = 0; n < subghz_plugin_bundle_count * 2; n++) {
+        const size_t i = n % subghz_plugin_bundle_count;
+        const bool out_of_band = (subghz_plugin_bundles[i].bands & band) == 0;
+        if(out_of_band != (n >= subghz_plugin_bundle_count)) continue;
         SubGhzPluginSlot* slot = &instance->slots[i];
         if(!slot->wanted || slot->loaded) continue;
         if(slot->disabled) {
@@ -286,7 +331,7 @@ bool subghz_plugins_select(SubGhzPlugins* instance, SubGhzPluginsModulation modu
         if(!storage) {
             storage = furi_record_open(RECORD_STORAGE);
         }
-        if(!subghz_plugins_load_slot(instance, storage, i)) {
+        if(!subghz_plugins_load_slot(instance, storage, i, true, SUBGHZ_PLUGINS_HEAP_RESERVE)) {
             instance->skipped++;
             if(slot->skip_reason == SubGhzPluginSkipReasonLowHeap) {
                 any_low_heap = true;
@@ -301,7 +346,52 @@ bool subghz_plugins_select(SubGhzPlugins* instance, SubGhzPluginsModulation modu
     instance->has_low_heap = any_low_heap;
     instance->low_heap_free = any_low_heap ? memmgr_get_free_heap() : 0;
     instance->last_modulation = modulation;
+    instance->last_band = band;
     instance->has_selected = true;
+    if(changed) subghz_plugins_rebuild_registry(instance);
+    return changed;
+}
+
+void subghz_plugins_unpin(SubGhzPlugins* instance) {
+    furi_check(instance);
+    for(size_t i = 0; i < subghz_plugin_bundle_count; i++) {
+        SubGhzPluginSlot* slot = &instance->slots[i];
+        if(!slot->pinned) continue;
+        slot->pinned = false;
+        // Loaded again, without the encoders, if it is wanted
+        if(slot->loaded) instance->has_selected = false;
+    }
+}
+
+bool subghz_plugins_is_selected(
+    SubGhzPlugins* instance,
+    SubGhzPluginsModulation modulation,
+    uint32_t frequency) {
+    furi_check(instance);
+    if(!instance->has_selected || modulation != instance->last_modulation) return false;
+    // With every bundle loaded there is nothing to gain from another order
+    return !instance->has_low_heap || subghz_plugins_band(frequency) == instance->last_band;
+}
+
+void subghz_plugins_invalidate(SubGhzPlugins* instance) {
+    furi_check(instance);
+    instance->has_selected = false;
+}
+
+bool subghz_plugins_unload_all(SubGhzPlugins* instance) {
+    furi_check(instance);
+    bool changed = false;
+    for(size_t i = 0; i < subghz_plugin_bundle_count; i++) {
+        SubGhzPluginSlot* slot = &instance->slots[i];
+        if(slot->loaded) changed = true;
+        subghz_plugins_unload_slot(slot);
+        if(slot->skip_reason == SubGhzPluginSkipReasonLowHeap) {
+            slot->skip_reason = SubGhzPluginSkipReasonNone;
+        }
+    }
+    instance->skipped = 0;
+    instance->has_low_heap = false;
+    instance->has_selected = false;
     if(changed) subghz_plugins_rebuild_registry(instance);
     return changed;
 }
@@ -319,26 +409,48 @@ static bool subghz_plugins_find_bundle(const char* protocol_name, size_t* index)
     return false;
 }
 
-bool subghz_plugins_protocol_needs_load(SubGhzPlugins* instance, const char* protocol_name) {
-    furi_check(instance);
-    furi_check(protocol_name);
-    size_t index;
-    return subghz_plugins_find_bundle(protocol_name, &index) && !instance->slots[index].loaded;
-}
-
-bool subghz_plugins_ensure_protocol(SubGhzPlugins* instance, const char* protocol_name) {
+bool subghz_plugins_protocol_needs_load(
+    SubGhzPlugins* instance,
+    const char* protocol_name,
+    bool to_send) {
     furi_check(instance);
     furi_check(protocol_name);
     size_t index;
     if(!subghz_plugins_find_bundle(protocol_name, &index)) return false;
+    const SubGhzPluginSlot* slot = &instance->slots[index];
+    return !slot->built_in && (!slot->loaded || (to_send && slot->rx_only));
+}
+
+bool subghz_plugins_ensure_protocol(
+    SubGhzPlugins* instance,
+    const char* protocol_name,
+    bool to_send) {
+    furi_check(instance);
+    if(!subghz_plugins_protocol_needs_load(instance, protocol_name, to_send)) return false;
+    size_t index;
+    if(!subghz_plugins_find_bundle(protocol_name, &index)) return false;
     SubGhzPluginSlot* slot = &instance->slots[index];
-    if(slot->loaded) return false;
+    subghz_plugins_unload_slot(slot);
     // Opening a file is an explicit ask: load it even if the bundle was disabled
     Storage* storage = furi_record_open(RECORD_STORAGE);
-    bool loaded = subghz_plugins_load_slot(instance, storage, index);
+    bool loaded =
+        subghz_plugins_load_slot(instance, storage, index, false, SUBGHZ_PLUGINS_HEAP_RESERVE_ONE);
+    bool evicted = false;
+    if(!loaded && slot->skip_reason == SubGhzPluginSkipReasonLowHeap) {
+        // The bundles loaded for receiving give way, the next select() brings them back
+        for(size_t i = 0; i < subghz_plugin_bundle_count; i++) {
+            if(!instance->slots[i].loaded || instance->slots[i].pinned) continue;
+            subghz_plugins_unload_slot(&instance->slots[i]);
+            evicted = true;
+        }
+        if(evicted) {
+            instance->has_selected = false;
+            loaded = subghz_plugins_load_slot(
+                instance, storage, index, false, SUBGHZ_PLUGINS_HEAP_RESERVE_ONE);
+        }
+    }
     furi_record_close(RECORD_STORAGE);
-    if(!loaded) return false;
-    slot->pinned = true;
+    slot->pinned = loaded;
     subghz_plugins_rebuild_registry(instance);
     return true;
 }
@@ -420,7 +532,7 @@ SubGhzPluginStatus subghz_plugins_get_bundle_status(SubGhzPlugins* instance, siz
     furi_check(instance);
     furi_check(index < subghz_plugin_bundle_count);
     const SubGhzPluginSlot* slot = &instance->slots[index];
-    if(slot->loaded) return SubGhzPluginStatusLoaded;
+    if(slot->built_in || slot->loaded) return SubGhzPluginStatusLoaded;
     if(slot->disabled) return SubGhzPluginStatusDisabled;
     if(slot->skip_reason == SubGhzPluginSkipReasonLowHeap) return SubGhzPluginStatusLowHeap;
     if(slot->skip_reason == SubGhzPluginSkipReasonMissing) return SubGhzPluginStatusMissing;

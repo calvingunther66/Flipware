@@ -105,7 +105,7 @@ void subghz_scene_set_type_on_enter(void* context) {
     }
 
     submenu_set_selected_item(subghz->submenu, set_type_selected_item);
-    view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdMenu);
+    subghz_switch_to_view(subghz, SubGhzViewIdMenu);
 }
 
 bool subghz_scene_set_type_generate_protocol_from_infos(SubGhz* subghz) {
