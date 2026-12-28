@@ -11,7 +11,7 @@ with the Flipper Zero board), and runs these checks, each in its own job with a
 | `emulator / emulator (smoke)` | `scripts/smoke_test.py` | boots, SD card, buttons, screen, USB CLI, IR, Sub-GHz, RFID, iButton, NFC, reboot |
 | `emulator / emulator (update)` | `scripts/update_check.py` | an update package installs through the firmware's updater |
 | `emulator / emulator (vgm)` | `scripts/vgm_check.py --coproc` | the Video Game Module link and Flipware's coprocessor offload |
-| `emulator / emulator (vgm2)` | `vgm_v2.py` (in this folder) | version 2 of the coprocessor protocol: hello, windows, events, a module that restarts. FlipperEmu's own module speaks version 1 |
+| `emulator / emulator (vgm2)` | `vgm_v2.py` (in this folder) | version 2 of the coprocessor protocol: hello, windows, events, buses on the breakout pins (from the CLI, a script and the GPIO app), a module that restarts. FlipperEmu's own module speaks version 1 |
 | `emulator / emulator (ble)` | `scripts/ble_check.py` | the radio stack starts, a phone pairs, RPC over BLE |
 | `emulator / emulator (uart)` | `scripts/uart_check.py` | the header's serial ports and the expansion link |
 | `emulator / emulator (lock)` | `scripts/lock_check.py` | a module on the expansion port cannot unlock a PIN-locked Flipper |
