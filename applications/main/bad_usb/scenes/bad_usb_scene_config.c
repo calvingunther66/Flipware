@@ -25,12 +25,8 @@ enum ConfigIndexUsb {
 
 void bad_usb_scene_config_connection_callback(VariableItem* item) {
     BadUsbApp* bad_usb = variable_item_get_context(item);
-    bad_usb_set_interface(
-        bad_usb,
-        bad_usb->interface == BadUsbHidInterfaceBle ? BadUsbHidInterfaceUsb :
-                                                      BadUsbHidInterfaceBle);
-    variable_item_set_current_value_text(
-        item, bad_usb->interface == BadUsbHidInterfaceBle ? "BLE" : "USB");
+    bad_usb_set_interface(bad_usb, variable_item_get_current_value_index(item));
+    variable_item_set_current_value_text(item, bad_usb_hid_get_interface_name(bad_usb->interface));
     view_dispatcher_send_custom_event(bad_usb->view_dispatcher, ConfigIndexConnection);
 }
 
@@ -78,10 +74,13 @@ static void draw_menu(BadUsbApp* bad_usb) {
     variable_item_list_add(var_item_list, "Keyboard Layout (global)", 0, NULL, NULL);
 
     item = variable_item_list_add(
-        var_item_list, "Connection", 2, bad_usb_scene_config_connection_callback, bad_usb);
-    variable_item_set_current_value_index(item, bad_usb->interface == BadUsbHidInterfaceBle);
-    variable_item_set_current_value_text(
-        item, bad_usb->interface == BadUsbHidInterfaceBle ? "BLE" : "USB");
+        var_item_list,
+        "Connection",
+        BadUsbHidInterfaceMAX,
+        bad_usb_scene_config_connection_callback,
+        bad_usb);
+    variable_item_set_current_value_index(item, bad_usb->interface);
+    variable_item_set_current_value_text(item, bad_usb_hid_get_interface_name(bad_usb->interface));
 
     if(bad_usb->interface == BadUsbHidInterfaceBle) {
         BleProfileHidExtParams* ble_hid_cfg = &bad_usb->script_hid_cfg.ble;
@@ -113,7 +112,7 @@ static void draw_menu(BadUsbApp* bad_usb) {
         variable_item_list_add(var_item_list, "Restore BLE Defaults", 0, NULL, NULL);
 
         variable_item_list_add(var_item_list, "Remove BLE Pairing", 0, NULL, NULL);
-    } else {
+    } else if(bad_usb->interface == BadUsbHidInterfaceUsb) {
         variable_item_list_add(var_item_list, "Set Manufacturer Name", 0, NULL, NULL);
 
         variable_item_list_add(var_item_list, "Set Product Name", 0, NULL, NULL);
@@ -204,7 +203,7 @@ bool bad_usb_scene_config_on_event(void* context, SceneManagerEvent event) {
             default:
                 break;
             }
-        } else {
+        } else if(bad_usb->interface == BadUsbHidInterfaceUsb) {
             switch(event.event) {
             case ConfigIndexUsbSetManufacturerName:
                 scene_manager_set_scene_state(

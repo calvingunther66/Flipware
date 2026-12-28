@@ -134,11 +134,11 @@ static void hid_numpad_draw_callback(Canvas* canvas, void* context) {
 
     // Header
     canvas_set_font(canvas, FontPrimary);
-#ifdef HID_TRANSPORT_BLE
+#ifdef HID_SHOWS_CONNECTION
     if(model->connected) {
-        canvas_draw_icon(canvas, 0, 0, &I_Ble_connected_15x15);
+        canvas_draw_icon(canvas, 0, 0, &HID_ICON_CONNECTED);
     } else {
-        canvas_draw_icon(canvas, 0, 0, &I_Ble_disconnected_15x15);
+        canvas_draw_icon(canvas, 0, 0, &HID_ICON_DISCONNECTED);
         elements_multiline_text_aligned(
             canvas, 7, 60, AlignLeft, AlignBottom, "Waiting for\nConnection...");
     }
@@ -152,7 +152,7 @@ static void hid_numpad_draw_callback(Canvas* canvas, void* context) {
     canvas_set_font(canvas, FontSecondary);
     elements_multiline_text_aligned(canvas, 15, 19, AlignLeft, AlignTop, "Hold to exit");
 
-#ifdef HID_TRANSPORT_BLE
+#ifdef HID_SHOWS_CONNECTION
     if(!model->connected) {
         return;
     }

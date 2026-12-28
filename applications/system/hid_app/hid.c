@@ -5,6 +5,7 @@
 #include <notification/notification_messages.h>
 #include <dolphin/dolphin.h>
 #include <flipper_format/flipper_format.h>
+#include <coproc/coproc_hid.h>
 
 #define TAG "HidApp"
 
@@ -92,10 +93,7 @@ void bt_hid_save_cfg(Hid* app) {
     furi_record_close(RECORD_STORAGE);
 }
 
-static void bt_hid_connection_status_changed_callback(BtStatus status, void* context) {
-    furi_assert(context);
-    Hid* hid = context;
-    const bool connected = (status == BtStatusConnected);
+static void hid_set_connected_status(Hid* hid, bool connected) {
     notification_internal_message(
         hid->notifications, connected ? &sequence_set_blue_255 : &sequence_reset_blue);
     hid_keynote_set_connected_status(hid->hid_keynote, connected);
@@ -103,11 +101,17 @@ static void bt_hid_connection_status_changed_callback(BtStatus status, void* con
     hid_numpad_set_connected_status(hid->hid_numpad, connected);
     hid_media_set_connected_status(hid->hid_media, connected);
     hid_mouse_set_connected_status(hid->hid_mouse, connected);
+    hid_air_mouse_set_connected_status(hid->hid_air_mouse, connected);
     hid_mouse_clicker_set_connected_status(hid->hid_mouse_clicker, connected);
     hid_mouse_jiggler_set_connected_status(hid->hid_mouse_jiggler, connected);
     hid_mouse_jiggler_stealth_set_connected_status(hid->hid_mouse_jiggler_stealth, connected);
     hid_ptt_set_connected_status(hid->hid_ptt, connected);
     hid_tiktok_set_connected_status(hid->hid_tiktok, connected);
+}
+
+static void bt_hid_connection_status_changed_callback(BtStatus status, void* context) {
+    furi_assert(context);
+    hid_set_connected_status(context, status == BtStatusConnected);
 }
 
 static uint32_t hid_ptt_menu_view(void* context) {
@@ -185,6 +189,11 @@ Hid* hid_alloc() {
     view_dispatcher_add_view(
         app->view_dispatcher, HidViewMouse, hid_mouse_get_view(app->hid_mouse));
 
+    // Air mouse view
+    app->hid_air_mouse = hid_air_mouse_alloc(app);
+    view_dispatcher_add_view(
+        app->view_dispatcher, HidViewAirMouse, hid_air_mouse_get_view(app->hid_air_mouse));
+
     // Mouse clicker view
     app->hid_mouse_clicker = hid_mouse_clicker_alloc(app);
     view_dispatcher_add_view(
@@ -221,7 +230,7 @@ void hid_free(Hid* app) {
     furi_assert(app);
 
     // Reset notification
-#ifdef HID_TRANSPORT_BLE
+#ifdef HID_SHOWS_CONNECTION
     notification_internal_message(app->notifications, &sequence_reset_blue);
 #endif
     // Free views
@@ -243,6 +252,8 @@ void hid_free(Hid* app) {
     hid_media_free(app->hid_media);
     view_dispatcher_remove_view(app->view_dispatcher, HidViewMouse);
     hid_mouse_free(app->hid_mouse);
+    view_dispatcher_remove_view(app->view_dispatcher, HidViewAirMouse);
+    hid_air_mouse_free(app->hid_air_mouse);
     view_dispatcher_remove_view(app->view_dispatcher, HidViewMouseClicker);
     hid_mouse_clicker_free(app->hid_mouse_clicker);
     view_dispatcher_remove_view(app->view_dispatcher, HidViewMouseJiggler);
@@ -343,6 +354,37 @@ int32_t hid_ble_app(void* p) {
     furi_check(bt_profile_restore_default(app->bt));
 
     hid_free(app);
+
+    return 0;
+}
+
+static void hid_vgm_tick_event_callback(void* context) {
+    Hid* app = context;
+    const bool connected = coproc_hid_is_connected(app->coproc);
+    if(connected == app->vgm_connected) return;
+    app->vgm_connected = connected;
+    hid_set_connected_status(app, connected);
+}
+
+int32_t hid_vgm_app(void* p) {
+    UNUSED(p);
+    Hid* app = hid_alloc();
+    app->coproc = furi_record_open(RECORD_COPROC);
+
+    FURI_LOG_D("HID", "Starting as VGM app");
+
+    // The Flipper's own USB port and Bluetooth stay as they are
+    view_dispatcher_set_tick_event_callback(
+        app->view_dispatcher, hid_vgm_tick_event_callback, furi_ms_to_ticks(500));
+
+    dolphin_deed(DolphinDeedPluginStart);
+
+    scene_manager_next_scene(app->scene_manager, HidSceneStart);
+
+    view_dispatcher_run(app->view_dispatcher);
+
+    hid_free(app);
+    furi_record_close(RECORD_COPROC);
 
     return 0;
 }

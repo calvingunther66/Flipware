@@ -60,7 +60,9 @@ static void bad_usb_draw_callback(Canvas* canvas, void* _model) {
        (state == BadUsbStateNotConnected)) {
         elements_button_center(canvas, "Run");
         elements_button_left(canvas, "Config");
-        elements_button_right(canvas, model->interface == BadUsbHidInterfaceBle ? "USB" : "BLE");
+        elements_button_right(
+            canvas,
+            bad_usb_hid_get_interface_name(bad_usb_hid_get_next_interface(model->interface)));
     } else if((state == BadUsbStateRunning) || (state == BadUsbStateDelay)) {
         elements_button_center(canvas, "Stop");
         if(!model->pause_wait) {
@@ -79,7 +81,13 @@ static void bad_usb_draw_callback(Canvas* canvas, void* _model) {
         canvas_draw_icon(canvas, 4, 26, &I_Clock_18x18);
         canvas_set_font(canvas, FontPrimary);
         canvas_draw_str_aligned(canvas, 127, 31, AlignRight, AlignBottom, "Connect");
-        canvas_draw_str_aligned(canvas, 127, 43, AlignRight, AlignBottom, "to device");
+        canvas_draw_str_aligned(
+            canvas,
+            127,
+            43,
+            AlignRight,
+            AlignBottom,
+            model->interface == BadUsbHidInterfaceVgm ? "the VGM" : "to device");
     } else if(state == BadUsbStateWillRun) {
         canvas_draw_icon(canvas, 4, 26, &I_Clock_18x18);
         canvas_set_font(canvas, FontPrimary);
