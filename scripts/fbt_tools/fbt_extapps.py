@@ -430,8 +430,9 @@ class AppBuilder:
         validator_deps = [
             self.app_env["SDK_DEFINITION"],
             self.app_env.Value(check_app),
-            self.app_env.Value(self.app_env.get("SLOT_MODULES", {})),
         ]
+        if slot_modules := self.app_env.get("SLOT_MODULES"):
+            validator_deps.append(self.app_env.Value(slot_modules))
         if (
             _matched_known_api_key(app_artifacts.compact.path)
             is _NFC_APP_SOURCE_PREFIXES
