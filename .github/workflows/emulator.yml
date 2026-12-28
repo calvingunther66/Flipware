@@ -104,11 +104,12 @@ jobs:
         # update: an update package installs (scripts/update_check.py)
         # vgm: the Video Game Module and Flipware's coprocessor (vgm_check.py --coproc)
         # vgm2: the coprocessor protocol's version 2 (.github/emulator/vgm_v2.py)
+        # bench: the VGM Bench app (.github/emulator/vgm_bench.py)
         # ble: pairing and RPC over BLE (scripts/ble_check.py)
         # uart: the header's serial ports and the expansion link (scripts/uart_check.py)
         # lock: a module on the expansion port cannot unlock the PIN lock (scripts/lock_check.py)
         # fwbugs: regression checks for the FW-xx bugs fixed in Flipware (scripts/fwbugs_check.py)
-        check: [smoke, update, vgm, vgm2, ble, uart, lock, fwbugs]
+        check: [smoke, update, vgm, vgm2, bench, ble, uart, lock, fwbugs]
     steps:
       - name: "Checkout code"
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
