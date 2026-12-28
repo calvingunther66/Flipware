@@ -54,6 +54,7 @@ tag with no section of its own fails the release job.
 - Sub-GHz: `subghz decode_raw` on the USB CLI no longer reboots the Flipper with "out of memory" (#214)
 
 ### Updated
+- Sub-GHz: the Sub-GHz library is now loaded into internal flash when it is first needed and shares that place with NFC, which frees about 40 KB of flash. Going from an NFC app to a Sub-GHz app or back shows a short loading screen (#PR)
 - NFC: the NFC library is now loaded from the SD card into internal flash when it is first needed, like 125 kHz RFID, which frees flash for new features. Loads survive a power loss, are counted against flash wear, and an app says why its library can't be loaded (#686)
 - CLI: `vgm` is loaded from the SD card, which frees about 1.4 KB of internal flash (#51)
 - NFC: deduplicated MIFARE Classic sector keys in memory and filtered them against the user dictionary in a single sequential scan during key import, reducing worst-case 4K imports from 81 SD scans to at most 2 and skipping dictionary open when no keys are present

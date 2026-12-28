@@ -15,7 +15,7 @@ with the Flipper Zero board), and runs these checks, each in its own job with a
 | `emulator / emulator (ble)` | `scripts/ble_check.py` | the radio stack starts, a phone pairs, RPC over BLE |
 | `emulator / emulator (uart)` | `scripts/uart_check.py` | the header's serial ports and the expansion link |
 | `emulator / emulator (lock)` | `scripts/lock_check.py` | a module on the expansion port cannot unlock a PIN-locked Flipper |
-| `emulator / emulator (slots)` | `slots_check.py` (in this folder) | NFC and RFID load into flash when needed, and again after damage, a bad SD card or a power loss halfway; see `documentation/ModuleSlots.md` |
+| `emulator / emulator (slots)` | `slots_check.py` (in this folder) | NFC, Sub-GHz and RFID load into flash when needed, and again after damage, a bad SD card or a power loss halfway; see `documentation/ModuleSlots.md` |
 | `emulator / emulator (fwbugs)` | `scripts/fwbugs_check.py` | the storage RPC, the ISO14443-3B dump and the NFC app's exit survive the inputs that used to crash them (FW-01, FW-02, FW-06; its FW-04/19 fuzz run is off until FW-05 is fixed; see `documentation/FirmwareBugTriage.md`) |
 
 Make a job a required check in the `dev` ruleset only after several green runs, and
