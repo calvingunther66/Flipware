@@ -2,11 +2,15 @@
 #include "vgm_la.h"
 
 #include <furi.h>
+#include <furi_hal.h>
 #include <coproc/coproc.h>
 #include <coproc/coproc_bus.h>
 #include <lib/toolbox/args.h>
+#include <lib/toolbox/compress.h>
+#include <lib/toolbox/crc32_calc.h>
 #include <lib/toolbox/cli/cli_ansi.h>
 #include <lib/toolbox/strint.h>
+#include <mbedtls/sha256.h>
 
 // `vgm` CLI: tells about the Video Game Module and drives its breakout pins,
 // with CoprocTaskGpio and CoprocTaskBus. The pins are passed through unchecked
@@ -28,6 +32,7 @@ static void coproc_cli_print_usage(void) {
            "vgm uart <tx> <rx> <baud>\r\n"
            "vgm release <pin>\r\n"
            "vgm la [samples per second] [samples]\r\n"
+           "vgm speed\r\n"
            "  pin: 16, 17, 21-29 (ADC: 26-29; I2C: 16/17, 22/23, 24/25, 26/27, 28/29)\r\n"
            "  Numbers can be decimal or 0x.. ; a pin that SPI doesn't use is -\r\n");
 }
@@ -55,6 +60,170 @@ static void coproc_cli_info(void) {
             (unsigned long)caps.task_mask,
             caps.max_payload);
     }
+    furi_record_close(RECORD_COPROC);
+}
+
+// ---- Which jobs are quicker on the module? ----
+
+// As much as fits a message, and its result with it
+#define COPROC_CLI_SPEED_SIZE   (4000U)
+#define COPROC_CLI_SPEED_ROUNDS (4U)
+
+typedef struct {
+    Coproc* coproc;
+    uint8_t* input;
+    uint8_t* packed;
+    uint8_t* output;
+    size_t packed_size;
+} CoprocCliSpeed;
+
+static bool coproc_cli_speed_crc32(CoprocCliSpeed* speed, size_t size) {
+    const uint32_t crc = crc32_calc_buffer(0, speed->input, size);
+    memcpy(speed->output, &crc, sizeof(crc));
+    return true;
+}
+
+static bool coproc_cli_speed_sha256(CoprocCliSpeed* speed, size_t size) {
+    mbedtls_sha256_context context;
+    mbedtls_sha256_init(&context);
+    const bool ok = !mbedtls_sha256_starts(&context, 0) &&
+                    !mbedtls_sha256_update(&context, speed->input, size) &&
+                    !mbedtls_sha256_finish(&context, speed->output);
+    mbedtls_sha256_free(&context);
+    return ok;
+}
+
+static bool coproc_cli_speed_heatshrink(CoprocCliSpeed* speed, size_t size, bool pack) {
+    Compress* compress =
+        compress_alloc(CompressTypeHeatshrink, &compress_config_heatshrink_default);
+    const size_t capacity = COPROC_CLI_SPEED_SIZE + 16;
+    size_t result = 0;
+    const bool ok =
+        pack ? compress_encode(compress, speed->input, size, speed->packed, capacity, &result) :
+               compress_decode(compress, speed->packed, size, speed->output, capacity, &result);
+    compress_free(compress);
+    if(ok && pack) speed->packed_size = result;
+    return ok;
+}
+
+static bool coproc_cli_speed_compress(CoprocCliSpeed* speed, size_t size) {
+    return coproc_cli_speed_heatshrink(speed, size, true);
+}
+
+static bool coproc_cli_speed_decompress(CoprocCliSpeed* speed, size_t size) {
+    return coproc_cli_speed_heatshrink(speed, size, false);
+}
+
+static bool coproc_cli_speed_job(
+    CoprocCliSpeed* speed,
+    CoprocTaskType task,
+    const uint8_t* input,
+    size_t size) {
+    size_t result_size = COPROC_CLI_SPEED_SIZE + 16;
+    bool offloaded = false;
+    return coproc_run(
+               speed->coproc, task, input, size, speed->output, &result_size, 2000, &offloaded) &&
+           offloaded;
+}
+
+// In microseconds for one round; 0 if it failed
+static uint32_t coproc_cli_speed_time(uint32_t start) {
+    const uint32_t cycles = DWT->CYCCNT - start;
+    const uint32_t time = cycles / furi_hal_cortex_instructions_per_microsecond();
+    return MAX(time / COPROC_CLI_SPEED_ROUNDS, 1UL);
+}
+
+static void coproc_cli_speed_print(uint32_t microseconds) {
+    if(microseconds) {
+        printf(
+            "%5lu.%02lu ms",
+            (unsigned long)microseconds / 1000,
+            (unsigned long)microseconds % 1000 / 10);
+    } else {
+        printf("%11s", "-");
+    }
+}
+
+static void coproc_cli_speed(void) {
+    static const struct {
+        const char* name;
+        bool (*local)(CoprocCliSpeed* speed, size_t size);
+        CoprocTaskType task; // COUNT: the module doesn't do it
+    } jobs[] = {
+        {"CRC-32", coproc_cli_speed_crc32, CoprocTaskCrc32},
+        {"Compress", coproc_cli_speed_compress, CoprocTaskCompressHeatshrink},
+        {"Decompress", coproc_cli_speed_decompress, CoprocTaskDecompressHeatshrink},
+        {"SHA-256", coproc_cli_speed_sha256, CoprocTaskCount},
+    };
+
+    CoprocCliSpeed speed = {.coproc = furi_record_open(RECORD_COPROC)};
+    speed.input = malloc(COPROC_CLI_SPEED_SIZE);
+    speed.packed = malloc(COPROC_CLI_SPEED_SIZE + 16);
+    speed.output = malloc(COPROC_CLI_SPEED_SIZE + 16);
+    // Like a file of text: words that come again, and numbers that don't
+    uint32_t random = 1;
+    for(size_t i = 0; i < COPROC_CLI_SPEED_SIZE; i++) {
+        static const char text[] = "Frequency: 433920000 Preset: FuriHalSubGhzPresetOok650Async ";
+        random = random * 1103515245UL + 12345UL;
+        speed.input[i] = i % 100 < 70 ? text[i % (sizeof(text) - 1)] : '0' + (random >> 16) % 10;
+    }
+
+    const bool module = coproc_supports(speed.coproc, CoprocTaskCrc32);
+    printf("%u bytes      Flipper        VGM\r\n", COPROC_CLI_SPEED_SIZE);
+    uint32_t link = 0; // What the bytes alone take
+    for(size_t i = 0; i < COUNT_OF(jobs); i++) {
+        const bool unpack = jobs[i].task == CoprocTaskDecompressHeatshrink;
+        const size_t size = unpack ? speed.packed_size : COPROC_CLI_SPEED_SIZE;
+        const uint8_t* input = unpack ? speed.packed : speed.input;
+
+        bool ok = true;
+        uint32_t start = DWT->CYCCNT;
+        for(size_t round = 0; round < COPROC_CLI_SPEED_ROUNDS; round++) {
+            ok = ok && jobs[i].local(&speed, size);
+        }
+        const uint32_t local = ok ? coproc_cli_speed_time(start) : 0;
+
+        uint32_t remote = 0;
+        if(module && jobs[i].task != CoprocTaskCount) {
+            start = DWT->CYCCNT;
+            for(size_t round = 0; round < COPROC_CLI_SPEED_ROUNDS; round++) {
+                ok = ok && coproc_cli_speed_job(&speed, jobs[i].task, input, size);
+            }
+            remote = ok ? coproc_cli_speed_time(start) : 0;
+            if(jobs[i].task == CoprocTaskCrc32) link = remote;
+        }
+
+        printf("%-10s", jobs[i].name);
+        coproc_cli_speed_print(local);
+        if(jobs[i].task == CoprocTaskCount && link) {
+            // The module would need the same bytes, so it can't be quicker than this
+            printf("  over");
+            coproc_cli_speed_print(link);
+        } else {
+            coproc_cli_speed_print(remote);
+        }
+        if(local && remote) printf("  %s", remote < local ? "the VGM wins" : "the Flipper wins");
+        printf("\r\n");
+    }
+
+    if(module) {
+        // A job with next to no bytes: what every job costs
+        const uint8_t record[COPROC_GPIO_RECORD_SIZE] = {CoprocGpioOpRead, 16, 0};
+        bool ok = true;
+        const uint32_t start = DWT->CYCCNT;
+        for(size_t round = 0; round < COPROC_CLI_SPEED_ROUNDS * 8; round++) {
+            ok = ok && coproc_cli_speed_job(&speed, CoprocTaskGpio, record, sizeof(record));
+        }
+        printf("Smallest job");
+        coproc_cli_speed_print(ok ? coproc_cli_speed_time(start) / 8 : 0);
+        printf("\r\n");
+    } else {
+        printf("VGM: %s\r\n", coproc_bus_status_text(CoprocBusStatusNoModule));
+    }
+
+    free(speed.output);
+    free(speed.packed);
+    free(speed.input);
     furi_record_close(RECORD_COPROC);
 }
 
@@ -499,6 +668,8 @@ static void coproc_cli(PipeSide* pipe, FuriString* args, void* context) {
         coproc_cli_info();
     } else if(furi_string_cmp_str(cmd, "la") == 0) {
         coproc_cli_la(pipe, args);
+    } else if(furi_string_cmp_str(cmd, "speed") == 0) {
+        coproc_cli_speed();
     } else {
         coproc_cli_bus(pipe, furi_string_get_cstr(cmd), args);
     }

@@ -65,6 +65,7 @@ App(
     entry_point="cli_vgm_ep",
     requires=["cli"],
     sources=["commands/vgm.c", "commands/vgm_la.c"],
+    fap_libs=["mbedtls"],
 )
 
 App(
