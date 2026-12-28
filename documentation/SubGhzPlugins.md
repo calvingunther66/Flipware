@@ -84,6 +84,8 @@ a protocol without loading all of them.
   followed by the protocols of the loaded bundles, and the app gives that to the
   environment. Everything that already looks protocols up by name or index (receiver,
   transmitter, Add Manually through `subghz_transmitter_alloc_init`) works unchanged.
+- **Not twice.** A bundle whose first protocol the firmware has itself is never loaded, here and
+  in the environment helper below. Today the firmware has none of them.
 - **By modulation.** The app asks for the bundles that suit the preset in use: AM bundles
   for `AM270` and `AM650`, FM bundles for `FM238`, `FM476`, `FM12K` and custom presets
   with FM, FSK or MSK in the name. Bundles for the other modulation are unloaded.

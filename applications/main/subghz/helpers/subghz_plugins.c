@@ -32,6 +32,7 @@ typedef struct {
     bool wanted; // by the modulation, last time select() ran
     bool pinned; // loaded for a single protocol, stays until free
     bool disabled;
+    bool built_in; // the firmware has these protocols, nothing to load
     SubGhzPluginSkipReason skip_reason;
 } SubGhzPluginSlot;
 
@@ -227,6 +228,11 @@ SubGhzPlugins* subghz_plugins_alloc(const SubGhzProtocolRegistry* base) {
     SubGhzPlugins* instance = malloc(sizeof(SubGhzPlugins));
     memset(instance, 0, sizeof(SubGhzPlugins));
     instance->base = base;
+    for(size_t i = 0; i < subghz_plugin_bundle_count; i++) {
+        instance->slots[i].built_in = subghz_protocol_registry_get_by_name(
+                                          base, subghz_plugin_bundles[i].protocol_names[0]) !=
+                                      NULL;
+    }
     subghz_plugins_read_disabled(instance);
     subghz_plugins_rebuild_registry(instance);
     return instance;
@@ -281,7 +287,7 @@ bool subghz_plugins_select(
     // Unload first, so the memory is there for the ones to come
     for(size_t i = 0; i < subghz_plugin_bundle_count; i++) {
         SubGhzPluginSlot* slot = &instance->slots[i];
-        slot->wanted = (subghz_plugin_bundles[i].modulation & wanted_flag) != 0;
+        slot->wanted = !slot->built_in && (subghz_plugin_bundles[i].modulation & wanted_flag) != 0;
         const bool out_of_band = (subghz_plugin_bundles[i].bands & band) == 0;
         const bool with_encoders = subghz_plugin_bundles[i].file_rx && !slot->rx_only;
         if(slot->loaded && !slot->pinned &&
@@ -412,7 +418,7 @@ bool subghz_plugins_protocol_needs_load(
     size_t index;
     if(!subghz_plugins_find_bundle(protocol_name, &index)) return false;
     const SubGhzPluginSlot* slot = &instance->slots[index];
-    return !slot->loaded || (to_send && slot->rx_only);
+    return !slot->built_in && (!slot->loaded || (to_send && slot->rx_only));
 }
 
 bool subghz_plugins_ensure_protocol(
@@ -526,7 +532,7 @@ SubGhzPluginStatus subghz_plugins_get_bundle_status(SubGhzPlugins* instance, siz
     furi_check(instance);
     furi_check(index < subghz_plugin_bundle_count);
     const SubGhzPluginSlot* slot = &instance->slots[index];
-    if(slot->loaded) return SubGhzPluginStatusLoaded;
+    if(slot->built_in || slot->loaded) return SubGhzPluginStatusLoaded;
     if(slot->disabled) return SubGhzPluginStatusDisabled;
     if(slot->skip_reason == SubGhzPluginSkipReasonLowHeap) return SubGhzPluginStatusLowHeap;
     if(slot->skip_reason == SubGhzPluginSkipReasonMissing) return SubGhzPluginStatusMissing;

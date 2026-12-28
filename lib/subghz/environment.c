@@ -205,6 +205,13 @@ static size_t subghz_environment_scan_plugin_dir(Storage* storage, char*** out_n
     return name_count;
 }
 
+// A firmware that has the protocols of the first bundle has all of them, so none is needed
+static bool subghz_environment_is_built_in(PluginManager* manager) {
+    const SubGhzProtocolPlugin* first = plugin_manager_get_ep(manager, 0);
+    return first && first->count &&
+           subghz_protocol_registry_get_by_name(&subghz_protocol_registry, first->items[0]->name);
+}
+
 bool subghz_environment_load_plugins(SubGhzEnvironment* instance) {
     furi_check(instance);
 
@@ -263,6 +270,13 @@ bool subghz_environment_load_plugins(SubGhzEnvironment* instance) {
                         free(names[k]);
                     }
                     break;
+                } else if(subghz_environment_is_built_in(plugins->manager)) {
+                    for(size_t k = i; k < name_count; k++) {
+                        free(names[k]);
+                    }
+                    plugin_manager_free(plugins->manager);
+                    plugins->manager = NULL;
+                    break;
                 }
             } else {
                 FURI_LOG_W(
@@ -279,9 +293,9 @@ bool subghz_environment_load_plugins(SubGhzEnvironment* instance) {
     free(names);
     furi_record_close(RECORD_STORAGE);
 
-    uint32_t loaded = plugin_manager_get_count(plugins->manager);
+    uint32_t loaded = plugins->manager ? plugin_manager_get_count(plugins->manager) : 0;
     if(loaded == 0) {
-        plugin_manager_free(plugins->manager);
+        if(plugins->manager) plugin_manager_free(plugins->manager);
         free(plugins);
         return false;
     }

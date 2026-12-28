@@ -27,7 +27,7 @@ typedef struct Expansion Expansion;
  * @brief Coprocessor inbound-message callback type.
  *
  * Invoked once a complete coprocessor job *result* message has been
- * reassembled from the connected module. Runs on an internal expansion
+ * put together from the connected module's chunks. Runs on an internal expansion
  * service thread — keep it fast, and do not call back into expansion.h
  * functions from within it.
  *
@@ -102,11 +102,14 @@ bool expansion_is_connected(Expansion* instance);
 void expansion_set_listen_serial(Expansion* instance, FuriHalSerialId serial_id);
 
 /**
- * @brief Register the coprocessor inbound-message callback.
+ * @brief Watch the results of coprocessor jobs.
  *
- * Only one callback may be registered at a time; a later call replaces the
- * previous registration. The callback applies to any module connection
- * established after this call (and the currently active one, if any).
+ * There is one callback, and a later call replaces an earlier one. It gets
+ * every result, those of coproc_run() included, which the coproc service gets
+ * as well whatever is registered here. It doesn't get events; see
+ * coproc_get_pubsub() for those.
+ *
+ * @note Most apps want coproc_run() from coproc.h and not this.
  *
  * @param[in,out] instance pointer to the Expansion instance.
  * @param[in] callback pointer to the callback function, or NULL to unregister.
@@ -120,19 +123,19 @@ void expansion_set_coproc_callback(
 /**
  * @brief Submit a coprocessor job request to the connected module.
  *
- * Blocks the calling thread for the duration of the (chunked) transfer.
- * Only one call may be in flight at a time across all callers — concurrent
- * callers will be serialized in an unspecified order; coproc.c enforces this
- * by only ever calling from its own single service thread.
+ * Blocks the calling thread for the duration of the (chunked) transfer. One
+ * request can wait while another one is sent; a third one at the same time
+ * fails. coproc_run() lets its callers take turns, so prefer that.
  *
  * @param[in,out] instance pointer to the Expansion instance.
  * @param[in] job_id identifier for this job; the matching result delivered to
  *            the coproc callback will carry the same value.
  * @param[in] task_type task type identifier, meaningful to both firmwares above this layer.
  * @param[in] data pointer to the job input payload.
- * @param[in] data_size size of the job input payload, in bytes.
+ * @param[in] data_size size of the job input payload, in bytes (4096 at most).
  * @returns true if the request was fully transmitted and acknowledged, false
- *          if no module is connected or on any I/O error.
+ *          if no module is connected, if the module refused the request, or on
+ *          any I/O error.
  */
 bool expansion_coproc_send(
     Expansion* instance,

@@ -88,7 +88,8 @@ static void mock_reset_all(void) {
 
 static const SubGhzProtocol proto_raw = {.name = "RAW", .type = SubGhzProtocolTypeRAW};
 static const SubGhzProtocol proto_keeloq = {.name = "KeeLoq", .type = SubGhzProtocolTypeDynamic};
-static const SubGhzProtocol* const builtin_items[] = {&proto_raw, &proto_keeloq};
+/* A test puts a protocol that is built in on top into the last one */
+static const SubGhzProtocol* builtin_items[] = {&proto_raw, &proto_keeloq, &proto_keeloq};
 const SubGhzProtocolRegistry subghz_protocol_registry = {
     .items = builtin_items,
     .size = COUNT_OF(builtin_items),
@@ -913,6 +914,39 @@ static void test_receive_only_files_and_band_order(void) {
     subghz_txrx_free(txrx);
 }
 
+/* Protocols that the firmware has itself are not loaded a second time. */
+static void test_built_in_bundles_are_not_loaded(void) {
+    mock_reset_all();
+    static const SubGhzProtocol princeton = {
+        .name = "Princeton", .type = SubGhzProtocolTypeStatic};
+    builtin_items[2] = &princeton;
+
+    SubGhzTxRx* txrx = subghz_txrx_alloc();
+    subghz_txrx_set_preset_internal(txrx, 433920000, 0 /* AM650 */, 0);
+    subghz_txrx_plugins_load(txrx);
+    assert(mock.plugin_load_count == 10);
+    for(size_t i = 0; i < mock.plugin_load_count; i++) {
+        assert(!strstr(mock.loaded_paths[i], "remotes1"));
+    }
+    assert(subghz_txrx_plugins_get_bundle_status(txrx, 0) == SubGhzPluginStatusLoaded);
+    mock_reset_counters();
+    assert(subghz_txrx_load_decoder_by_name_protocol(txrx, "Princeton"));
+    assert(mock.plugin_load_count == 0);
+    subghz_txrx_free(txrx);
+
+    mock_reset_all();
+    mock.dir_entries[0] = "subghz_plugin_remotes1.fal";
+    mock.dir_entries[1] = "subghz_plugin_ws1.fal";
+    mock.dir_entry_count = 2;
+    SubGhzEnvironment* env = subghz_environment_alloc();
+    assert(!subghz_environment_load_plugins(env));
+    assert(mock.plugin_load_count == 1);
+    assert(subghz_environment_get_protocol_registry(env) == &subghz_protocol_registry);
+    subghz_environment_free(env);
+
+    builtin_items[2] = &proto_keeloq;
+}
+
 static void test_environment_load_plugins_populated_skips_fap_preload(void) {
     mock_reset_all();
     mock.dir_exists = true;
@@ -1291,6 +1325,7 @@ int main(void) {
     test_fm_startup_avoids_am_preload_and_allocs_receiver_once();
     test_tx_only_builtin_and_plugin_on_demand();
     test_receive_only_files_and_band_order();
+    test_built_in_bundles_are_not_loaded();
     test_environment_load_plugins_populated_skips_fap_preload();
     test_environment_load_plugins_missing_or_empty_dir_extracts_assets();
     test_plugin_skip_reasons_and_disabled_persistence();

@@ -59,6 +59,15 @@ App(
 )
 
 App(
+    appid="cli_vgm",
+    targets=["f7"],
+    apptype=FlipperAppType.PLUGIN,
+    entry_point="cli_vgm_ep",
+    requires=["cli"],
+    sources=["commands/vgm.c"],
+)
+
+App(
     appid="cli_src",
     targets=["f7"],
     apptype=FlipperAppType.PLUGIN,
