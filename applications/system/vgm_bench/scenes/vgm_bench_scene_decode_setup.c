@@ -92,7 +92,7 @@ static void decode(VgmBench* app) {
         vgm_bench_show(app, "Can't decode", error);
         return;
     }
-    note_list_set(app->note_list, &app->capture, &app->decoded, 0);
+    note_list_set(app->note_list, &app->capture, &app->decoded, app->capture.trigger);
     scene_manager_next_scene(app->scene_manager, VgmBenchSceneDecodeList);
 }
 

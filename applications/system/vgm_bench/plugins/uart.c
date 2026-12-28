@@ -86,61 +86,88 @@ static uint32_t find_baud(const BenchDecoderJob* job, uint16_t line) {
     return baud;
 }
 
-static const char* uart_decode(const BenchDecoderJob* job) {
-    const uint16_t line = bench_channel_bit(job->inputs[0]);
-    uint32_t baud = bauds[job->options[OptionBaud]];
-    if(!baud) {
-        baud = find_baud(job, line);
-        if(!baud) return "No signal on this pin";
-    }
-    if(job->rate < baud * 3u) return "Sampled too slowly";
-    const uint8_t data_bits = 8 - job->options[OptionBits];
-    const uint8_t parity = job->options[OptionParity];
-    const uint16_t idle = job->options[OptionInverted] ? 0 : line;
+typedef struct {
+    uint16_t line;
+    uint16_t idle; // the level of the line between bytes
+    uint32_t baud;
+    uint8_t data_bits;
+    uint8_t parity;
+} UartSetup;
+
+// Reads bytes from a sample on: 0, or where a start bit begins. When a capture
+// starts in the middle of a byte the first ones can come out wrong. With find
+// it takes no notes, but returns the start of the first byte after a pause if
+// there was something wrong before, and else 0.
+static uint32_t
+    uart_read(const BenchDecoderJob* job, const UartSetup* setup, uint32_t from, bool find) {
+    const uint16_t line = setup->line, idle = setup->idle;
+    const uint8_t stop_bit = 1 + setup->data_bits + (setup->parity ? 1 : 0);
 
     // The middle of bit n, counted from the start bit
-#define MIDDLE(n) (start + (uint32_t)(((uint64_t)(2 * (n) + 1) * job->rate) / (2u * baud)))
+#define MIDDLE(n) (start + (uint32_t)(((uint64_t)(2 * (n) + 1) * job->rate) / (2u * setup->baud)))
     BenchSignal signal;
-    if(!bench_signal_begin(&signal, job)) return NULL;
+    if(!bench_signal_begin(&signal, job)) return 0;
+    if(from && !bench_signal_to(&signal, from)) return 0;
+    uint32_t idle_since = 0;
+    bool wrong = false;
     while(true) {
         while(!((signal.before & line) == idle && (signal.value & line) != idle)) {
-            if(!bench_signal_next(&signal)) return NULL;
+            if(!bench_signal_next(&signal)) return 0;
         }
         const uint32_t start = signal.start;
-        if(!bench_signal_to(&signal, MIDDLE(0))) return NULL;
+        if(find && start - idle_since >= MIDDLE(stop_bit) - start) return wrong ? start : 0;
+        if(!bench_signal_to(&signal, MIDDLE(0))) return 0;
         if((signal.value & line) == idle) continue; // a glitch
 
         BenchNote note = {.start = start};
         uint8_t ones = 0;
-        for(uint8_t bit = 0; bit < data_bits; bit++) {
-            if(!bench_signal_to(&signal, MIDDLE(1 + bit))) return NULL;
+        for(uint8_t bit = 0; bit < setup->data_bits; bit++) {
+            if(!bench_signal_to(&signal, MIDDLE(1 + bit))) return 0;
             if((signal.value & line) == idle) {
                 note.value |= 1u << bit;
                 ones++;
             }
         }
-        uint8_t length = 1 + data_bits;
-        if(parity) {
-            if(!bench_signal_to(&signal, MIDDLE(length))) return NULL;
+        if(setup->parity) {
+            if(!bench_signal_to(&signal, MIDDLE(stop_bit - 1))) return 0;
             if((signal.value & line) == idle) ones++;
-            if((ones & 1) != (parity == 2)) note.flags |= FLAG_PARITY | BENCH_NOTE_ERROR;
-            length++;
+            if((ones & 1) != (setup->parity == 2)) note.flags |= FLAG_PARITY | BENCH_NOTE_ERROR;
         }
-        if(!bench_signal_to(&signal, MIDDLE(length))) return NULL;
+        if(!bench_signal_to(&signal, MIDDLE(stop_bit))) return 0;
         const bool stopped = (signal.value & line) == idle;
         if(!stopped) note.flags |= FLAG_FRAMING | BENCH_NOTE_ERROR;
-        note.end = MIDDLE(length);
-        if(!job->note(job->sink, &note)) return NULL;
+        note.end = MIDDLE(stop_bit);
+        if(note.flags) wrong = true;
+        if(!find && !job->note(job->sink, &note)) return 0;
         // The next start bit begins at an edge after this.
+        idle_since = note.end;
         if(stopped) {
             signal.before = signal.value;
         } else {
             while((signal.value & line) != idle) {
-                if(!bench_signal_next(&signal)) return NULL;
+                if(!bench_signal_next(&signal)) return 0;
             }
+            idle_since = signal.start;
         }
     }
 #undef MIDDLE
+}
+
+static const char* uart_decode(const BenchDecoderJob* job) {
+    UartSetup setup = {
+        .line = bench_channel_bit(job->inputs[0]),
+        .baud = bauds[job->options[OptionBaud]],
+        .data_bits = 8 - job->options[OptionBits],
+        .parity = job->options[OptionParity],
+    };
+    setup.idle = job->options[OptionInverted] ? 0 : setup.line;
+    if(!setup.baud) {
+        setup.baud = find_baud(job, setup.line);
+        if(!setup.baud) return "No signal on this pin";
+    }
+    if(job->rate < setup.baud * 3u) return "Sampled too slowly";
+    uart_read(job, &setup, uart_read(job, &setup, 0, true), false);
+    return NULL;
 }
 
 static void uart_format(const BenchNote* note, bool brief, char* text, size_t size) {

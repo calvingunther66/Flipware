@@ -48,7 +48,7 @@ static void save(VgmBench* app) {
     snprintf(
         name,
         sizeof(name),
-        "bench_%04u%02u%02u_%02u%02u%02u.vcd",
+        "%04u%02u%02u_%02u%02u%02u.vcd",
         now.year,
         now.month,
         now.day,

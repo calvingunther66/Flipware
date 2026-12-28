@@ -563,7 +563,7 @@ def checks(firmware, shots=None, golden=False):
         press("ok", "back")
         folder = "/ext/apps_data/vgm_bench/captures"
         _, out = bench.fe("ls", folder)
-        name = re.search(r"bench_\w+\.vcd", out)
+        name = re.search(r"\d+_\d+\.vcd", out)
         if check("the capture is saved", name, out):
             bench.fe("pull", f"{folder}/{name[0]}", tmp / "capture.vcd")
             names, unit, steps = read_vcd((tmp / "capture.vcd").read_text())

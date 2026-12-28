@@ -368,6 +368,42 @@ static void test_uart(void) {
     bench_capture_clear(&maker.capture);
 }
 
+static uint32_t late; // samples that the capture misses
+static bool late_sink(void* context, uint16_t value, uint32_t count) {
+    const uint32_t missed = count < late ? count : late;
+    late -= missed;
+    return count == missed || maker_sink(context, value, count - missed);
+}
+
+// A capture that starts in the middle of a text: nothing wrong is made of it.
+static void test_uart_late(void) {
+    static Maker maker;
+    const BenchSynthUart uart = {.baud = 9600, .data_bits = 8, .parity = 'N', .stop_bits = 1};
+    const uint8_t* text = (const uint8_t*)"Hello, Flipper";
+    for(uint32_t from = 0; from < 1400; from += 7) {
+        maker_begin(&maker, 96000, 1);
+        late = from;
+        bench_synth_uart(&uart, 96000, text, 14, late_sink, &maker);
+        maker_sink(&maker, 1, 150);
+        bench_synth_uart(&uart, 96000, text, 14, maker_sink, &maker);
+        maker_sink(&maker, 1, 150);
+        maker_end(&maker);
+        const uint8_t options[5] = {4, 0, 0, 0};
+        CHECK(!decode(bench_uart_ep(), &maker.capture, (uint8_t[]){0, NONE, NONE, NONE}, options));
+        const size_t length = strlen(listing);
+        const char* whole = "H e l l o , 20 F l i p p e r";
+        CHECK(
+            length >= strlen(whole) && !strcmp(listing + length - strlen(whole), whole),
+            "from %u: %s",
+            from,
+            listing);
+        for(size_t n = 0; n < note_count; n++)
+            CHECK(!notes[n].flags, "from %u: %s", from, listing);
+        if(!from) CHECK(length == 2 * strlen(whole) + 1, "%s", listing);
+        bench_capture_clear(&maker.capture);
+    }
+}
+
 static void test_i2c(void) {
     static Maker maker;
     maker_begin(&maker, 1600000, 4);
@@ -543,6 +579,7 @@ int main(void) {
     test_capture();
     test_measure();
     test_uart();
+    test_uart_late();
     test_i2c();
     test_spi();
     test_one_wire();
