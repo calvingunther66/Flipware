@@ -178,7 +178,7 @@ if env["IS_BASE_FIRMWARE"]:
     if env.subst("$TARGET_HW") == "7":
         # Libraries that are programmed into flash when an app needs them, each with its
         # ModuleSlotId. See documentation/ModuleSlots.md
-        fwenv.Replace(SLOT_MODULES={"lfrfid": 1, "nfc": 2})
+        fwenv.Replace(SLOT_MODULES={"lfrfid": 1, "nfc": 2, "subghz": 3})
         # Start and size of the slot that each one runs from, and its part of
         # module_slot_ram. Same as in furi_hal_flash_i.h
         slot_main = dict(
@@ -187,7 +187,17 @@ if env["IS_BASE_FIRMWARE"]:
         slot_small = dict(
             SLOT_ORIGIN="0x080CC000", SLOT_LENGTH="0xA000", SLOT_RAM_OFFSET="64"
         )
-        fwenv.Replace(SLOT_LAYOUT={"lfrfid": slot_small, "nfc": slot_main})
+        fwenv.Replace(
+            SLOT_LAYOUT={"lfrfid": slot_small, "nfc": slot_main, "subghz": slot_main}
+        )
+        # Apps that need two libraries of the same slot get one of them built in
+        fwenv.Replace(
+            SLOT_EMBED_LIBS={
+                "esubghz_chat": ["subghz"],
+                "quac": ["subghz"],
+                "ulc_relay": ["subghz"],
+            }
+        )
         if env.subst("$FIRMWARE_APP_SET").startswith("unit_tests"):
             # Internal functions that unit_test_api_table_i.h gives to the tests
             fwenv.Replace(
@@ -198,7 +208,13 @@ if env["IS_BASE_FIRMWARE"]:
                         "texkom_decode_intervals",
                         "texkom_make_blank",
                         "texkom_update_crc",
-                    ]
+                    ],
+                    "subghz": [
+                        "subghz_custom_btn_map_1_2_4_8",
+                        "subghz_custom_btn_map_1_2_4_8_3",
+                        "subghz_custom_btn_remap",
+                        "subghz_custom_btn_remap_ext",
+                    ],
                 }
             )
 

@@ -38,6 +38,7 @@ SLOT_FILES = "/ext/apps_data/slots"
 
 NFC = "NFC"
 RFID = "125 kHz RFID"
+SUBGHZ = "Sub-GHz"
 
 
 def wear_record(*loads):
@@ -113,6 +114,28 @@ def normal_use(b, work):
         check(f"the slot has {name}", b.flash(slot, 4) == MAGIC)
     line = re.search(r"Loaded NFC .*", b.uart_text())
     print(f"      {line.group(0) if line else 'no load time in the log'}")
+
+
+def swaps(b, work):
+    """NFC and Sub-GHz share the main slot"""
+    b.open(NFC, close=False)
+    said = b.cli("subghz rx_carrier 433920000")
+    check(
+        "NFC is open: the subghz command is refused and says why",
+        "Library In Use" in said and b.loads(SUBGHZ) == 0,
+        said,
+    )
+    info = b.cli("loader info")
+    check("NFC still runs", "is running" in info, info)
+    b.cli("loader close")
+    time.sleep(1)
+    runs, said = b.open(SUBGHZ)
+    check("Sub-GHz opens in the place of NFC", runs and b.loads(SUBGHZ) == 1, said)
+    runs, said = b.open(RFID)
+    check("RFID opens and nothing is loaded", runs and b.loads(RFID) == 1, said)
+    runs, said = b.open(NFC)
+    check("NFC opens in the place of Sub-GHz", runs and b.loads(NFC) == 2, said)
+    check("the journal counted every load", b.journal() == (1, 2, 1), b.journal())
 
 
 def damaged_flash(b, work):
@@ -281,7 +304,7 @@ def main():
 
     # Two devices at the same time, so that the reboots don't add up
     parts = (
-        (normal_use, damaged_flash, damaged_card),
+        (normal_use, swaps, damaged_flash, damaged_card),
         (normal_use, power_loss, worn_out),
     )
     with concurrent.futures.ThreadPoolExecutor() as pool:
