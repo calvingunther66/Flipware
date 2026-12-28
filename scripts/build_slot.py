@@ -126,30 +126,36 @@ def cmd_externs(args):
     args.out.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def _load_slot_api_symbols(root: pathlib.Path, csv_path: pathlib.Path, group: str):
+def _load_slot_api_symbols(
+    root: pathlib.Path, csv_path: pathlib.Path, group: str, extra: tuple[str, ...] = ()
+):
     sym_map = audit_slot_imports.load_api_symbol_groups(root, csv_path, groups=(group,))
     with open(csv_path, newline="", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
 
-    entries = []
-    seen_hashes = {}
+    exported = [(name, "Function") for name in extra]
     for row in rows:
         if row["status"] != "+" or row["entry"] not in ("Function", "Variable"):
             continue
-        name = row["name"]
-        if group in sym_map.get(name, ()):
-            h = gnu_sym_hash(name)
-            if h in seen_hashes:
-                raise ValueError(f"Hash collision: {seen_hashes[h]} vs {name}")
-            seen_hashes[h] = name
-            entries.append((h, name, row["entry"]))
+        if group in sym_map.get(row["name"], ()):
+            exported.append((row["name"], row["entry"]))
+
+    entries = []
+    seen_hashes = {}
+    for name, kind in exported:
+        h = gnu_sym_hash(name)
+        if h in seen_hashes:
+            raise ValueError(f"Hash collision: {seen_hashes[h]} vs {name}")
+        seen_hashes[h] = name
+        entries.append((h, name, kind))
 
     entries.sort(key=lambda item: item[0])
     return entries
 
 
 def cmd_meta(args):
-    entries = _load_slot_api_symbols(args.root, args.csv, args.group)
+    extra = tuple(filter(None, args.extra.split(",")))
+    entries = _load_slot_api_symbols(args.root, args.csv, args.group, extra)
     decls = []
     rows = []
     for h, name, kind in entries:
@@ -262,6 +268,11 @@ def main(argv=None) -> int:
     p_meta.add_argument("--csv", type=pathlib.Path, required=True)
     p_meta.add_argument("--group", required=True)
     p_meta.add_argument("--slot-id", type=int, required=True)
+    p_meta.add_argument(
+        "--extra",
+        default="",
+        help="functions to export besides the API, comma-separated",
+    )
     p_meta.add_argument("--out", type=pathlib.Path, required=True)
     p_meta.set_defaults(func=cmd_meta)
 

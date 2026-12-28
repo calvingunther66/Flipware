@@ -188,6 +188,19 @@ if env["IS_BASE_FIRMWARE"]:
             SLOT_ORIGIN="0x080CC000", SLOT_LENGTH="0xA000", SLOT_RAM_OFFSET="64"
         )
         fwenv.Replace(SLOT_LAYOUT={"lfrfid": slot_small, "nfc": slot_main})
+        if env.subst("$FIRMWARE_APP_SET").startswith("unit_tests"):
+            # Internal functions that unit_test_api_table_i.h gives to the tests
+            fwenv.Replace(
+                SLOT_TEST_SYMBOLS={
+                    "nfc": [
+                        "mf_classic_poller_search_dicts_for_nonce_key",
+                        "slix_process_iso15693_3_error",
+                        "texkom_decode_intervals",
+                        "texkom_make_blank",
+                        "texkom_update_crc",
+                    ]
+                }
+            )
 
     fwenv.SetDefault(FBT_FAP_DEBUG_ELF_ROOT=fwenv["BUILD_DIR"].Dir(".extapps"))
     fw_extapps = fwenv["FW_EXTAPPS"] = SConscript(
@@ -293,6 +306,7 @@ if env["IS_BASE_FIRMWARE"]:
             fwenv["SDK_DEFINITION"],
             SLOT_GROUP=slot_name,
             SLOT_ID=slot_id,
+            SLOT_EXTRA_SYMBOLS=fwenv.get("SLOT_TEST_SYMBOLS", {}).get(slot_name, []),
         )
         slot_meta_obj = slot_env.Object(f"{slot_path}_slot_meta.o", slot_meta_c)
         slot_elf = slot_env.SlotLink(

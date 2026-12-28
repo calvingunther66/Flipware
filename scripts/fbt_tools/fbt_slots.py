@@ -5,6 +5,7 @@ from SCons.Builder import Builder
 def generate(env):
     env.SetDefault(
         BUILD_SLOT_SCRIPT="${FBT_SCRIPT_DIR}/build_slot.py",
+        SLOT_EXTRA_SYMBOLS=[],
     )
 
     if not env["VERBOSE"]:
@@ -50,6 +51,7 @@ def generate(env):
                             "${SLOT_GROUP}",
                             "--slot-id",
                             "${SLOT_ID}",
+                            "--extra=${','.join(SLOT_EXTRA_SYMBOLS)}",
                             "--out",
                             "${TARGET}",
                         ]
