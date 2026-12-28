@@ -11,6 +11,7 @@
 #include <loader/loader.h>
 #include <toolbox/pipe.h>
 #include <flipper_application/plugins/plugin_manager.h>
+#include <flipper_application/module_slots/module_slot_i.h>
 #include <loader/firmware_api/firmware_api.h>
 #include <storage/storage.h>
 
@@ -239,7 +240,13 @@ void cli_shell_execute_command(CliShell* cli_shell, FuriString* command) {
             furi_string_free(path);
 
             if(error != PluginManagerErrorNone) {
-                printf(ANSI_FG_RED "failed to load external command" ANSI_RESET);
+                const char* title = "";
+                const char* text = "";
+                module_slot_get_error(&title, &text);
+                printf(
+                    ANSI_FG_RED "failed to load external command%s%s" ANSI_RESET,
+                    *title ? ": " : "",
+                    title);
                 break;
             }
 

@@ -15,6 +15,7 @@ with the Flipper Zero board), and runs these checks, each in its own job with a
 | `emulator / emulator (ble)` | `scripts/ble_check.py` | the radio stack starts, a phone pairs, RPC over BLE |
 | `emulator / emulator (uart)` | `scripts/uart_check.py` | the header's serial ports and the expansion link |
 | `emulator / emulator (lock)` | `scripts/lock_check.py` | a module on the expansion port cannot unlock a PIN-locked Flipper |
+| `emulator / emulator (slots)` | `slots_check.py` (in this folder) | NFC and RFID load into flash when needed, and again after damage, a bad SD card or a power loss halfway; see `documentation/ModuleSlots.md` |
 | `emulator / emulator (fwbugs)` | `scripts/fwbugs_check.py` | the storage RPC, the ISO14443-3B dump and the NFC app's exit survive the inputs that used to crash them (FW-01, FW-02, FW-06; its FW-04/19 fuzz run is off until FW-05 is fixed; see `documentation/FirmwareBugTriage.md`) |
 | `emulator / emulator (ram)` | this repository's `scripts/ram_headroom_check.py` | free heap at idle, in Sub-GHz, NFC, Bad KB and an SD app, and Sub-GHz Read with a phone connected keeps 10 KB and lives through 56 signals (see `documentation/RamHeadroom.md`) |
 | `emulator / emulator (subghz)` | this repository's `scripts/subghz_read_check.py` | Sub-GHz Read decodes the unit tests' recorded remotes at 433, 315 and 868 MHz, and a received signal opens, is sent and leaves Read working (see `documentation/SubGhzPlugins.md`) |
@@ -42,8 +43,8 @@ short-lived (1-day) workflow artifact.
   pull request builds and tests an ephemeral local artifact without pushing to GHCR, and
   merging to `dev` publishes the new image to GHCR for subsequent runs. Nothing else
   changes by itself, so a FlipperEmu push cannot turn Flipware's pull requests red.
-- `run-check.sh` and `vgm_v2.py` are not in the image: the workflow mounts this folder,
-  so a change to how the checks are run does not rebuild QEMU.
+- `run-check.sh`, `slots_check.py` and `vgm_v2.py` are not in the image: the workflow
+  mounts this folder, so a change to how the checks are run does not rebuild QEMU.
 - The image is built on Python 3.13: FlipperEmu's launcher needs 3.13 or newer (3.12's
   argparse rejects commands such as `uart send --hex 41 42`).
 - Pull requests from forks run the emulator checks too: they only need read-only pulls

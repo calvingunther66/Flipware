@@ -5,7 +5,7 @@
 #
 #   run-check.sh CHECK FIRMWARE_DIR OUT_DIR
 #
-# CHECK is one of smoke, update, vgm, vgm2, ble, uart, lock, fwbugs, ram, subghz. FIRMWARE_DIR is
+# CHECK is one of the checks in the case below. FIRMWARE_DIR is
 # searched for flipper-z-f7-update-*.tgz. The check's output goes to OUT_DIR/CHECK.log;
 # when it fails, the logs, screenshots and recordings of its emulated devices
 # are put in OUT_DIR as well. Exit status is the check's (124 when it ran past
@@ -37,6 +37,7 @@ case "$check" in
     ble)    cmd=(python3 scripts/ble_check.py "$fw" --keep) ;;
     uart)   cmd=(python3 scripts/uart_check.py "$fw" --keep) ;;
     lock)   cmd=(python3 scripts/lock_check.py "$fw" --keep) ;;
+    slots)  cmd=(python3 "$here/slots_check.py" "$fw" --keep) ;;
     fwbugs) cmd=(python3 scripts/fwbugs_check.py "$fw" --keep) ;;
     ram)    cmd=(python3 "$repo/scripts/ram_headroom_check.py" "$fw" --keep) ;;
     subghz) cmd=(python3 "$repo/scripts/subghz_read_check.py" "$fw" --keep) ;;
