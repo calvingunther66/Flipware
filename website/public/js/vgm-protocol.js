@@ -21,6 +21,14 @@ export const MSG_REFRESH = 0x10;
 export const MSG_KEY = 0x11;
 export const MSG_CLICK = 0x12;
 export const MSG_WHEEL = 0x13;
+export const MSG_TEXT = 0x14;
+
+// HELLO's optional caps: what the firmware takes beyond the first version.
+export const CAP_TEXT = 1 << 0;
+export const CAP_BUTTONS = 1 << 1;
+
+// The firmware receives messages in a 64-byte buffer, header included.
+export const TEXT_MAX = 59;
 
 export const USB_DISPLAY_KEY = Object.freeze({
   UP: 1,
@@ -80,28 +88,44 @@ export function encodeWheel(delta) {
   return buildFrame(MSG_WHEEL, new Uint8Array([clamped & 0xff]));
 }
 
+/** Printable ASCII of `text` as one TEXT packet (null when nothing is left to send). */
+export function encodeText(text) {
+  const codes = [...text].map((c) => c.codePointAt(0)).filter((c) => c >= 0x20 && c <= 0x7e);
+  return codes.length ? buildFrame(MSG_TEXT, new Uint8Array(codes.slice(0, TEXT_MAX))) : null;
+}
+
+/** The character a key press types, or null for keys and shortcuts that type none. */
+export function mapTextEvent(event) {
+  if (!event || event.isComposing || event.metaKey) return null;
+  // AltGr reports as Ctrl+Alt on Windows, and types characters such as @ and {.
+  const altGraph = Boolean(event.getModifierState?.("AltGraph"));
+  if ((event.ctrlKey || event.altKey) && !altGraph) return null;
+  return event.key?.length === 1 && event.key >= " " && event.key <= "~" ? event.key : null;
+}
+
 export function mapKeyboardEvent(event) {
   if (!event || event.ctrlKey || event.metaKey || event.altKey) return null;
+  const longPress = Boolean(event.shiftKey);
   switch (event.key) {
     case "ArrowUp":
-      return { key: USB_DISPLAY_KEY.UP, longPress: false };
+      return { key: USB_DISPLAY_KEY.UP, longPress };
     case "ArrowDown":
-      return { key: USB_DISPLAY_KEY.DOWN, longPress: false };
+      return { key: USB_DISPLAY_KEY.DOWN, longPress };
     case "ArrowLeft":
-      return { key: USB_DISPLAY_KEY.LEFT, longPress: false };
+      return { key: USB_DISPLAY_KEY.LEFT, longPress };
     case "ArrowRight":
-      return { key: USB_DISPLAY_KEY.RIGHT, longPress: false };
+      return { key: USB_DISPLAY_KEY.RIGHT, longPress };
     case "Enter":
-      return { key: USB_DISPLAY_KEY.ENTER, longPress: Boolean(event.shiftKey) };
+      return { key: USB_DISPLAY_KEY.ENTER, longPress };
     case "Escape":
-      return { key: USB_DISPLAY_KEY.ESC, longPress: false };
+      return { key: USB_DISPLAY_KEY.ESC, longPress };
     case "Tab":
       return {
         key: event.shiftKey ? USB_DISPLAY_KEY.SHIFT_TAB : USB_DISPLAY_KEY.TAB,
         longPress: false,
       };
     case "Backspace":
-      return { key: USB_DISPLAY_KEY.BACKSPACE, longPress: false };
+      return { key: USB_DISPLAY_KEY.BACKSPACE, longPress };
     default:
       return null;
   }
@@ -131,6 +155,8 @@ export class VgmStreamParser {
     this.width = 0;
     this.height = 0;
     this.paletteCount = 0;
+    this.version = 0;
+    this.caps = 0;
     this.palette = new Uint8Array(0);
     this._palette32 = new Uint32Array(0);
     this.rgba = new Uint8ClampedArray(0);
@@ -234,6 +260,11 @@ export class VgmStreamParser {
     const count = payload[4] | (payload[5] << 8);
     if (width === 0 || height === 0 || width > 1024 || height > 1024) return;
     if (len < 6 + count * 3) return;
+
+    // Optional trailer: version:u8 caps:u16le. Older firmware sends none.
+    const end = 6 + count * 3;
+    this.version = len >= end + 3 ? payload[end] : 0;
+    this.caps = len >= end + 3 ? payload[end + 1] | (payload[end + 2] << 8) : 0;
 
     const sizeChanged = width !== this.width || height !== this.height;
     this.width = width;

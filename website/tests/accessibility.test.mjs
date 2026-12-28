@@ -863,8 +863,8 @@ test("docs code blocks use inset focus outlines and sticky nav containers pad fo
   }
   assert.equal(
     totalDocCodePre,
-    9,
-    "expected 9 focusable .doc-code pre blocks across the 6 docs pages",
+    11,
+    "expected 11 focusable .doc-code pre blocks across the 6 docs pages",
   );
 });
 

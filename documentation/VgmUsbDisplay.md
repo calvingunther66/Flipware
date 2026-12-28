@@ -1,6 +1,9 @@
 # Video Game Module USB Display Stream Protocol
 
-Flipware's Video Game Module (VGM) firmware streams its 320×240 desktop framebuffer over a dedicated USB-C CDC interface (`VGM Display`) and accepts keyboard and pointer input back over the same port. This lets any computer act as the VGM's display, keyboard, and mouse — including zero-install viewing in Chromium browsers at `/vgm/` via Web Serial.
+Flipware's Video Game Module (VGM) firmware streams its 320×240 desktop framebuffer over a dedicated USB-C CDC interface (`VGM Display`) and accepts keyboard and pointer input back over the same port. This lets any computer act as the VGM's display, keyboard, and mouse, with one of two viewers:
+
+- **Browser:** [flipware-fw.dev/vgm](https://flipware-fw.dev/vgm/) in Chrome, Edge, and other Chromium browsers. Nothing to install.
+- **Script:** `python3 scripts/vgm_display.py` on Linux, macOS, and Windows (see [Computer Viewer](#computer-viewer)).
 
 ## USB Interface
 
@@ -29,9 +32,20 @@ All messages in both directions share the same 5-byte binary header:
 ```
 
 - `0xA5 0x5A`: 2-byte sync magic. Receivers resynchronize by scanning for `0xA5 0x5A` on stream start or framing errors.
-- `type`: 1-byte message type (`0x01..0x03` device → host, `0x10..0x13` host → device).
+- `type`: 1-byte message type (see [Message Types](#message-types)).
 - `len`: 2-byte unsigned little-endian payload length in bytes.
 - `payload`: `len` bytes of message-specific data.
+
+### Message Types
+
+| Range          | Direction     | Use                                                       |
+|----------------|---------------|-----------------------------------------------------------|
+| `0x01..0x0F`   | Device → host | Screen: `HELLO`, `ROW`, `FRAME`                           |
+| `0x10..0x1F`   | Host → device | Input: `REFRESH`, `KEY`, `CLICK`, `WHEEL`, `TEXT`         |
+| `0x20..0x2F`   | Device → host | Reserved for the VGM Bench                                |
+| `0x30..0x3F`   | Host → device | Reserved for the VGM Bench                                |
+
+Both sides skip a message of a type they do not know, so a type can be added without breaking an older viewer or older firmware. The firmware takes messages of up to 64 bytes, header included.
 
 ## Device → Host Messages
 
@@ -45,6 +59,10 @@ Announces framebuffer dimensions and the RGB888 color palette.
 | 2..3          | `h`          | `uint16_t` (LE)  | Framebuffer height in pixels (default `240`).     |
 | 4..5          | `n`          | `uint16_t` (LE)  | Number of palette entries.                        |
 | 6..6+3n-1     | `palette[n]` | `uint8_t[3 * n]` | `n` RGB888 triples (`R`, `G`, `B`) expanded from RGB565. |
+| 6+3n          | `version`    | `uint8_t`        | Optional: protocol version, `1`.                  |
+| 7+3n..8+3n    | `caps`       | `uint16_t` (LE)  | Optional: what the firmware takes. Bit 0 (`0x01`): `TEXT`. Bit 1 (`0x02`): `CLICK` with the middle and right button. |
+
+Firmware from before the version byte sends the palette only; a viewer takes that as `caps = 0`. The palette can change while the desktop runs (another colour theme): the VGM then sends `HELLO` again, followed by every row.
 
 ### `0x02` `ROW`
 
@@ -98,7 +116,7 @@ Sends a pointer click in framebuffer pixel coordinates.
 |--------|----------|-----------------|----------------------------------------------|
 | 0..1   | `x`      | `uint16_t` (LE) | X coordinate (`0 .. w - 1`).                 |
 | 2..3   | `y`      | `uint16_t` (LE) | Y coordinate (`0 .. h - 1`).                 |
-| 4      | `button` | `uint8_t`       | Mouse button (`0` = primary/left).           |
+| 4      | `button` | `uint8_t`       | Mouse button: `0` left, `1` middle, `2` right. |
 
 ### `0x13` `WHEEL`
 
@@ -107,6 +125,40 @@ Sends a vertical scroll step.
 | Offset | Field   | Type     | Description                                          |
 |--------|---------|----------|------------------------------------------------------|
 | 0      | `delta` | `int8_t` | Signed scroll step (`+1` = down one row, `-1` = up). |
+
+### `0x14` `TEXT`
+
+Characters typed on the computer's keyboard, for names and for the Flipper's own text inputs. Send it only when `HELLO` had `caps` bit 0.
+
+| Offset | Field     | Type           | Description                                              |
+|--------|-----------|----------------|----------------------------------------------------------|
+| 0..    | `text`    | `uint8_t[]`    | 1 to 59 characters of printable ASCII (`0x20..0x7E`), no terminator. |
+
+## Computer Viewer
+
+`scripts/vgm_display.py` needs Python 3.9 or newer, pyserial (`python3 -m pip install pyserial`) and, for its window, Tkinter. Tkinter comes with Python on Windows and macOS; on Debian and Ubuntu it is `sudo apt install python3-tk`. On Linux, your user has to be allowed to open serial ports (usually the `dialout` group).
+
+```
+python3 scripts/vgm_display.py              # finds the VGM and opens the window
+python3 scripts/vgm_display.py --list       # the VGM's ports, the display first
+python3 scripts/vgm_display.py --port COM5 --scale 3
+```
+
+Both viewers send the same input:
+
+| On the computer                             | On the VGM                                 |
+|---------------------------------------------|--------------------------------------------|
+| Arrows, Enter, Esc, Tab, Shift+Tab, Backspace | The same keys                              |
+| Shift with an arrow, Enter, Esc, or Backspace | The same key, held (a long press)          |
+| Letters, digits, and symbols                | Typed text                                 |
+| Left, middle, and right click, wheel        | The same                                   |
+| Ctrl+Plus, Ctrl+Minus                       | Nothing: they resize the script's window   |
+
+The script's window waits for a VGM and finds it again after it was unplugged. Without a window, `--screenshot FILE.png` saves the picture and `--send ACTION` sends input (`key:NAME`, `long:NAME`, `click:X,Y[,BUTTON]`, `wheel:N`, `text:WORDS`; repeat it for several), which is how to check a VGM from a script:
+
+```
+python3 scripts/vgm_display.py --send key:tab --send key:down --screenshot files.png
+```
 
 ## Browser Viewer Privacy Model
 
