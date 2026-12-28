@@ -54,6 +54,7 @@ tag with no section of its own fails the release job.
 - Sub-GHz: `subghz decode_raw` on the USB CLI no longer reboots the Flipper with "out of memory" (#214)
 
 ### Updated
+- NFC: the NFC library is now loaded from the SD card into internal flash when it is first needed, like 125 kHz RFID, which frees flash for new features. Loads survive a power loss, are counted against flash wear, and an app says why its library can't be loaded (#686)
 - NFC: deduplicated MIFARE Classic sector keys in memory and filtered them against the user dictionary in a single sequential scan during key import, reducing worst-case 4K imports from 81 SD scans to at most 2 and skipping dictionary open when no keys are present
 - Sub-GHz: extracted shared Somfy RTS CRC, rolling counter, frame packing, Manchester upload, decoder state machine, and remote parsing helpers from `somfy_keytis.c` and `somfy_telis.c` into `lib/subghz/protocols/somfy_common.{h,c}` (also validating CRC on the newly decoded Keytis frame)
 - Storage: gated `/int` directory checks on folder-creating commands and cached verified `/ext/.int` and `/ext/apps_data/<appid>` existence per SD mount (with automatic invalidation on unmount, remount, format, remove, and rename), eliminating redundant FatFs `f_stat` SPI lookups on repeated `/int` and `/data` operations
