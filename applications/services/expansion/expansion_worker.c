@@ -53,11 +53,28 @@ uint32_t expansion_get_connection_generation(void) {
 /**
  * @brief Coproc chunks that the module may send before we have confirmed them.
  *
- * Told to the module in every job request. This worker runs at a low priority,
- * so all of them have to fit the staging buffer above at once, with room left
- * for a status and a heartbeat.
+ * Told to the module in every job request. All that the module may send on its
+ * own has to fit the UART's DMA ring: these chunks, a status for each chunk of
+ * ours, and a heartbeat. Then nothing is lost however late the ring's interrupt
+ * comes, and a flash erase holds it up for longer than the ring takes to fill.
  */
-#define EXPANSION_WORKER_COPROC_RX_WINDOW (6U)
+#define EXPANSION_WORKER_COPROC_RX_WINDOW (3U)
+
+// Chunks that we send before the module has confirmed them, at most
+#define EXPANSION_WORKER_COPROC_TX_WINDOW_MAX (8U)
+
+#define EXPANSION_WORKER_FRAME_SIZE(content) \
+    (sizeof(ExpansionFrameHeader) + (content) + sizeof(ExpansionFrameChecksum))
+static_assert(
+    EXPANSION_WORKER_COPROC_RX_WINDOW * EXPANSION_WORKER_FRAME_SIZE(sizeof(ExpansionFrameCoproc)) +
+            EXPANSION_WORKER_COPROC_TX_WINDOW_MAX *
+                EXPANSION_WORKER_FRAME_SIZE(sizeof(ExpansionFrameStatus)) +
+            EXPANSION_WORKER_FRAME_SIZE(0) <
+        FURI_HAL_SERIAL_DMA_BUFFER_SIZE,
+    "The module can send more than the DMA ring holds");
+
+// How long the worker keeps its higher priority after the last job or event
+#define EXPANSION_WORKER_COPROC_PRIORITY_MS (5000UL)
 
 volatile uint32_t expansion_coproc_event_mask = 0;
 
@@ -157,6 +174,10 @@ struct ExpansionWorker {
     size_t coproc_rx_size;
     uint8_t* coproc_rx_buf;
 
+    // See expansion_worker_update_priority()
+    uint32_t coproc_last_tick;
+    bool coproc_priority;
+
     ExpansionWorkerState state;
     ExpansionWorkerExitReason exit_reason;
     ExpansionWorkerCallback callback;
@@ -229,6 +250,25 @@ static void expansion_worker_finish_coproc_tx(
     furi_mutex_release(instance->coproc_tx_mutex);
 }
 
+// The worker has a low priority, so that a busy app loses frames of the mirrored
+// screen and not its speed. But then an app that is busy for as long as
+// EXPANSION_PROTOCOL_TIMEOUT_MS also loses the link, and one that works with the
+// module needs it. So while there are jobs and events, the worker has the priority
+// of an app, and with that its share of the time.
+// Only ever called from the worker's own thread.
+static void expansion_worker_update_priority(ExpansionWorker* instance, bool coproc) {
+    if(coproc) {
+        instance->coproc_last_tick = furi_get_tick();
+    } else if(
+        furi_get_tick() - instance->coproc_last_tick <
+        furi_ms_to_ticks(EXPANSION_WORKER_COPROC_PRIORITY_MS)) {
+        return;
+    }
+    if(coproc == instance->coproc_priority) return;
+    instance->coproc_priority = coproc;
+    furi_thread_set_current_priority(coproc ? FuriThreadPriorityNormal : FuriThreadPriorityLow);
+}
+
 // Copies the active send's next chunk into `frame` and its window into
 // `window`: once this returns, the caller may give up at any time and take the
 // request away. Takes the next queued send if there is no active one. Returns
@@ -288,11 +328,15 @@ static void expansion_worker_service_coproc_tx(ExpansionWorker* instance, bool t
     instance->coproc_tx_refused = false;
     while((req = expansion_worker_coproc_next_chunk(instance, &frame, &window))) {
         instance->coproc_tx_burst_req = req;
+        expansion_worker_update_priority(instance, true);
         if(!expansion_worker_send_frame(instance, &frame)) {
             expansion_worker_finish_coproc_tx(instance, req, false);
             break;
         }
-        if(++instance->coproc_tx_unconfirmed >= window) break;
+        if(++instance->coproc_tx_unconfirmed >=
+           MIN(window, EXPANSION_WORKER_COPROC_TX_WINDOW_MAX)) {
+            break;
+        }
     }
 
     if(!instance->coproc_tx_unconfirmed) furi_semaphore_release(instance->tx_semaphore);
@@ -322,6 +366,8 @@ static bool expansion_worker_handle_status(ExpansionWorker* instance, uint8_t er
             expansion_worker_finish_coproc_tx(instance, req, !instance->coproc_tx_refused);
         }
         furi_semaphore_release(instance->tx_semaphore);
+        // If RPC's thread waits for that, let it: it may have the same priority
+        furi_thread_yield();
     }
     expansion_worker_service_coproc_tx(instance, was_rpc);
     return true;
@@ -723,6 +769,8 @@ static inline void expansion_worker_state_machine(ExpansionWorker* instance) {
             // exit_reason) is the one that matters.
             break;
         }
+        expansion_worker_update_priority(
+            instance, rx_frame.header.type == ExpansionFrameTypeCoproc);
         if(!expansion_handlers[instance->state](instance, &rx_frame)) {
             FURI_LOG_E(
                 TAG,
@@ -819,6 +867,8 @@ ExpansionWorker* expansion_worker_alloc(FuriHalSerialId serial_id) {
 
     instance->coproc_rx_buf = NULL;
     instance->last_rx_error_event = 0;
+    instance->coproc_last_tick = 0;
+    instance->coproc_priority = false;
 
     // Improves responsiveness in heavy games at the expense of dropped frames
     furi_thread_set_priority(instance->thread, FuriThreadPriorityLow);

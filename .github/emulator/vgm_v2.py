@@ -588,10 +588,10 @@ def checks(firmware, apps):
         )
         _, out = bench.fe("cli", "storage heatshrink /ext/ref.bin")
         check(
-            "a result comes back six chunks at a time, whole",
+            "a result comes back three chunks at a time, whole",
             "round trip: ok" in out
             and re.search(r"decompress:.*offloaded", out)
-            and vgm.said("6 chunks at a time", 1),
+            and vgm.said("3 chunks at a time", 1),
             out + vgm.out,
         )
 
