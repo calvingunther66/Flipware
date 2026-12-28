@@ -1,7 +1,7 @@
 /* Libraries that run from the module slot, see documentation/ModuleSlots.md.
  * Keep SLOT in step with furi_hal_flash_i.h and stm32wb55xx_flash.ld. */
 MEMORY {
-    SLOT (rx) : ORIGIN = 0x080B7000, LENGTH = 124K
+    SLOT (rx) : ORIGIN = 0x080B6000, LENGTH = 128K
 }
 
 SECTIONS {
