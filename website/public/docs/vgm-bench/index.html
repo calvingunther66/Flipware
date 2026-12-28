@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VGM Bench · Docs · Flipware</title>
+  <meta name="description" content="Logic analyzer, scope and signal generator with the Video Game Module.">
+  <link rel="icon" href="/img/favicon.png">
+  <link rel="stylesheet" href="/style.css">
+  <script src="/analytics.js"></script>
+  <script type="module" src="/js/nav.js"></script>
+</head>
+<body class="docs-page">
+  <a class="skip-link" href="#main">Skip to main content</a>
+  <header class="top">
+    <a class="brand" href="/"><img src="/img/favicon.png" alt="" width="20" height="20"> Flipware</a>
+    <button type="button" class="nav-toggle" id="nav-toggle" aria-expanded="false" aria-controls="primary-nav">
+      <svg class="nav-toggle-icon" aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="square">
+        <path d="M2 4h12M2 8h12M2 12h12"></path>
+      </svg>
+      <span class="nav-toggle-label">Menu</span>
+    </button>
+    <nav id="primary-nav" aria-label="Primary">
+      <a href="/update/" data-cta="nav_install">Install</a>
+      <div class="nav-tools">
+        <button type="button" class="nav-tools-btn" id="nav-tools-btn" aria-expanded="false" aria-controls="nav-tools-menu">
+          <span>Tools</span>
+          <svg class="nav-tools-chevron" aria-hidden="true" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="square">
+            <path d="M2.5 4.5L6 8L9.5 4.5"></path>
+          </svg>
+        </button>
+        <div class="nav-tools-panel" id="nav-tools-menu" hidden>
+          <div class="nav-tools-grid">
+            <div class="nav-tools-group">
+              <p class="nav-tools-heading">Device &amp; Files</p>
+              <ul class="nav-tools-list">
+                <li><a href="/apps/" data-cta="nav_apps">Apps</a><span class="nav-tool-desc">Browse ABI-matched .fap catalog</span></li>
+                <li><a href="/files/" data-cta="nav_files">Files</a><span class="nav-tool-desc">Manage SD card files over USB</span></li>
+                <li><a href="/cli/" data-cta="nav_cli">CLI</a><span class="nav-tool-desc">Interactive serial terminal</span></li>
+                <li><a href="/asset-packs/" data-cta="nav_asset_packs">Asset Packs</a><span class="nav-tool-desc">Install custom icons and fonts</span></li>
+              </ul>
+            </div>
+            <div class="nav-tools-group">
+              <p class="nav-tools-heading">Signals &amp; Hardware</p>
+              <ul class="nav-tools-list">
+                <li><a href="/pulse-plotter/" data-cta="nav_pulse_plotter">Pulse Plotter</a><span class="nav-tool-desc">Inspect Sub-GHz and IR waveforms</span></li>
+                <li><a href="/nfc/" data-cta="nav_nfc">NFC</a><span class="nav-tool-desc">Read and decode NFC dumps</span></li>
+                <li><a href="/vgm/" data-cta="nav_vgm">VGM Viewer</a><span class="nav-tool-desc">Live USB display stream</span></li>
+              </ul>
+            </div>
+            <div class="nav-tools-group">
+              <p class="nav-tools-heading">Creative &amp; Sandbox</p>
+              <ul class="nav-tools-list">
+                <li><a href="/paint/" data-cta="nav_paint">Paint</a><span class="nav-tool-desc">Draw 128x64 Flipper graphics</span></li>
+                <li><a href="/demo/" data-cta="nav_demo">Demo</a><span class="nav-tool-desc">Try Flipware in your browser</span></li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+      <a href="/releases/" data-cta="nav_releases">Releases</a>
+      <a href="/docs/" data-cta="nav_docs" aria-current="page">Docs</a>
+      <a href="/faq/" data-cta="nav_faq">FAQ</a>
+      <a href="https://github.com/calvingunther66/flipware" data-cta="nav_github">GitHub</a>
+    </nav>
+  </header>
+
+  <main id="main" tabindex="-1">
+    <section class="docs-search" aria-label="Documentation search">
+      <div class="docs-search-row">
+        <div class="docs-search-field">
+          <svg class="docs-search-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8"></circle>
+            <path d="m21 21-4.3-4.3"></path>
+          </svg>
+          <input id="docs-search-input" type="search" autocomplete="off" spellcheck="false"
+            aria-label="Search docs, tools, and guides"
+            placeholder="Search docs, tools, and guides...">
+          <kbd class="docs-search-kbd" aria-hidden="true">Ctrl+K</kbd>
+        </div>
+        <button type="button" class="btn-inline docs-sidebar-toggle" id="docs-sidebar-toggle"
+          aria-expanded="false" aria-controls="docs-sidebar">Docs menu</button>
+      </div>
+      <div class="docs-filter-row" role="group" aria-label="Filter search by category">
+        <button type="button" class="docs-filter-btn" data-docs-category="All" aria-pressed="true">All</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Web tools" aria-pressed="false">Web tools</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Guides" aria-pressed="false">Guides</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Reference" aria-pressed="false">Reference</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="Contributor" aria-pressed="false">Contributor</button>
+        <button type="button" class="docs-filter-btn" data-docs-category="FAQ" aria-pressed="false">FAQ</button>
+      </div>
+      <div id="docs-search-results" class="docs-search-results" hidden></div>
+    </section>
+
+    <div class="docs-layout">
+      <aside id="docs-sidebar" class="docs-sidebar" aria-label="Documentation navigation">
+        <div class="docs-nav-overview">
+          <a href="/docs/">Docs overview</a>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="web-tools" aria-expanded="true" aria-controls="group-web-tools">
+            <span>Web tools</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-web-tools" class="docs-nav-list">
+            <li><a href="/update/">Install</a></li>
+            <li><a href="/apps/">Apps catalog</a></li>
+            <li><a href="/files/">File manager</a></li>
+            <li><a href="/pulse-plotter/">Pulse Plotter</a></li>
+            <li><a href="/cli/">Serial CLI</a></li>
+            <li><a href="/nfc/">NFC Mfkey32</a></li>
+            <li><a href="/asset-packs/">Asset packs</a></li>
+            <li><a href="/paint/">Paint</a></li>
+            <li><a href="/demo/">Browser demo</a></li>
+            <li><a href="/vgm/">VGM USB Viewer</a></li>
+          </ul>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="guides" aria-expanded="true" aria-controls="group-guides">
+            <span>Guides</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-guides" class="docs-nav-list">
+            <li><a href="/docs/install/">Installing and updating</a></li>
+            <li><a href="/docs/passkeys/">Passkeys</a></li>
+            <li><a href="/docs/key-combo/">Key Combos</a></li>
+            <li><a href="/docs/vgm-usb-display/">Video Game Module</a></li>
+            <li><a href="/docs/vgm-bench/" aria-current="page" class="active">VGM Bench</a></li>
+            <li><a href="/docs/host-auth/">Host sign-in</a></li>
+          </ul>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="reference" aria-expanded="true" aria-controls="group-reference">
+            <span>Reference</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-reference" class="docs-nav-list">
+            <li><a href="/docs/passkey-security/">Passkey security</a></li>
+            <li><a href="/docs/ota/">OTA updates</a></li>
+            <li><a href="/docs/expansion-modules/">Expansion modules</a></li>
+            <li><a href="/docs/app-manifests/">App manifests (FAM)</a></li>
+            <li><a href="/docs/apps-on-sd-card/">Apps on SD card (FAP)</a></li>
+            <li><a href="/docs/fbt/">Flipper Build Tool (fbt)</a></li>
+            <li><a href="/docs/subghz-supported-systems/">Sub-GHz supported systems</a></li>
+          </ul>
+        </div>
+        <div class="docs-nav-group">
+          <button type="button" class="docs-nav-heading" data-toggle-group="contributor" aria-expanded="false" aria-controls="group-contributor">
+            <span>Contributor</span><svg class="docs-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m6 9 6 6 6-6"></path></svg>
+          </button>
+          <ul id="group-contributor" class="docs-nav-list" hidden>
+            <li><a href="/docs/module-slots/">Module slots</a></li>
+            <li><a href="/docs/firmware-bug-triage/">Firmware bug triage</a></li>
+            <li><a href="/docs/upstream-sync/">Upstream sync</a></li>
+          </ul>
+        </div>
+      </aside>
+
+      <article class="docs-article">
+        <header class="docs-article-header">
+          <h1 id="overview">VGM Bench</h1>
+          <a class="docs-edit-link" href="https://github.com/calvingunther66/flipware/edit/dev/documentation/VgmBench.md">
+            <span>Edit on GitHub</span>
+            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+              <polyline points="15 3 21 3 21 9"></polyline>
+              <line x1="10" x2="21" y1="14" y2="3"></line>
+            </svg>
+          </a>
+        </header>
+        <div class="docs-content">
+<p>A small electronics bench for the Video Game Module: a logic analyzer with 11 channels, a two-channel scope and a signal generator, on the Flipper&#39;s own screen, on HDMI, or on a computer with PulseView. It needs Flipware&#39;s firmware on the module (<code>vgm info</code> on the CLI shows its version).</p>
+<blockquote><p><strong>3.3 V signals only.</strong> The module&#39;s pins go straight to its RP2040 chip, which has no protection. A 5 V signal, an RS-232 port (up to ±15 V) or a car&#39;s wiring destroys it. Use a level shifter for anything that isn&#39;t 3.3 V logic, and connect the grounds of both sides before the signals.</p></blockquote>
+<h2 id="pins">Pins<a class="heading-anchor" href="#pins" aria-label="Link to section: Pins"><span aria-hidden="true">#</span></a></h2>
+<p>The bench uses the breakout pins of the module.</p>
+<div class="table" tabindex="0" role="group" aria-label="Pins table"><table><thead><tr><th>GPIO</th><th>Logic</th><th>Generator</th><th>Scope</th><th>Note</th></tr></thead><tbody><tr><td>16, 17, 22, 23</td><td>yes</td><td>yes</td><td>no</td><td></td></tr><tr><td>26, 27, 28, 29</td><td>yes</td><td>yes</td><td>yes</td><td>analog inputs, 0 to 3.3 V</td></tr><tr><td>21</td><td>yes</td><td>yes</td><td>no</td><td>also drives the module&#39;s LED</td></tr><tr><td>24, 25</td><td>yes</td><td>no clock/PWM</td><td>no</td><td>also drive the module&#39;s LED</td></tr></tbody></table></div>
+<p>Unconnected pins pick up noise. That is normal, and the app only shows the pins that you chose.</p>
+<h2 id="the-app">The app<a class="heading-anchor" href="#the-app" aria-label="Link to section: The app"><span aria-hidden="true">#</span></a></h2>
+<p><strong>Apps &gt; GPIO &gt; VGM Bench</strong>. The first screen repeats the 3.3 V warning.</p>
+<h3 id="logic-analyzer">Logic Analyzer<a class="heading-anchor" href="#logic-analyzer" aria-label="Link to section: Logic Analyzer"><span aria-hidden="true">#</span></a></h3>
+<p>Choose the pins, the speed (samples per second), how many samples to take, and what to wait for. &quot;Before it&quot; is the part of the capture that comes before the trigger. OK on <strong>Capture</strong> starts it; <strong>Stop</strong> shows what there is so far.</p>
+<p>The fastest speeds are for pins that are close together: 126 MHz for GPIO 16 to 23 or 22 to 29, 63 MHz for a mix from both ends.</p>
+<p>Take at least four samples per bit, better ten: 1 MHz for a UART at 115200 baud, 2 or 5 MHz for I2C at 400 kHz.</p>
+<div class="table" tabindex="0" role="group" aria-label="Logic Analyzer table"><table><thead><tr><th>Button</th><th>Waveform</th></tr></thead><tbody><tr><td>Left, Right</td><td>move the signal under the cursor (the dotted line)</td></tr><tr><td>Left, Right, held</td><td>go to the previous or next edge of the selected pin</td></tr><tr><td>Up, Down</td><td>zoom in and out</td></tr><tr><td>Up, Down, held</td><td>select a pin; its frequency and duty are at the top right</td></tr><tr><td>OK</td><td>menu: decode, show all, go to the trigger, save</td></tr><tr><td>OK, held</td><td>set a mark; the time at the top left counts from it</td></tr></tbody></table></div>
+<p><strong>Decode</strong> reads UART, I2C, SPI and 1-Wire. What it found shows below the waveform and as a list, where OK jumps to the place. <strong>Save as VCD</strong> writes a file to <code>apps_data/vgm_bench/captures</code> that PulseView and GTKWave open.</p>
+<p>Captures are compressed, so quiet signals can be long and busy ones fill the memory sooner. The menu says &quot;memory full&quot; when the end is missing.</p>
+<h3 id="oscilloscope">Oscilloscope<a class="heading-anchor" href="#oscilloscope" aria-label="Link to section: Oscilloscope"><span aria-hidden="true">#</span></a></h3>
+<div class="table" tabindex="0" role="group" aria-label="Oscilloscope table"><table><thead><tr><th>Button</th><th>Scope</th></tr></thead><tbody><tr><td>Left, Right</td><td>time per division</td></tr><tr><td>Up, Down</td><td>trigger level</td></tr><tr><td>OK</td><td>hold the picture, and go on</td></tr><tr><td>OK, held</td><td>inputs, trigger, range</td></tr></tbody></table></div>
+<p>The module&#39;s converter takes 500,000 samples per second, shared by the inputs. Signals up to about 50 kHz look right; for faster ones use the logic analyzer.</p>
+<h3 id="signal-generator">Signal Generator<a class="heading-anchor" href="#signal-generator" aria-label="Link to section: Signal Generator"><span aria-hidden="true">#</span></a></h3>
+<p>A clock with adjustable duty, UART, I2C and SPI messages, or the last capture again. The output goes on while you use the analyzer or the scope, so one wire from an output to an input is enough to try everything. It stops with <strong>Stop Output</strong> or when you leave the app. I2C lines are only pulled low, as on a real bus, so they need pull-up resistors.</p>
+<h3 id="big-screen">Big Screen<a class="heading-anchor" href="#big-screen" aria-label="Link to section: Big Screen"><span aria-hidden="true">#</span></a></h3>
+<p>The pins 16 to 29 live on HDMI and in the USB viewer (<code>/vgm/</code> on the website or <code>scripts/vgm_display.py</code>), eight at a time, with frequency and duty. The Flipper is the remote control: Left and Right change the time per division, Up and Down choose a pin, OK sets a trigger on it (rising, falling, off) and holding OK stops the picture. With a keyboard on the viewer the same is on the arrow keys, Enter and Space, and Esc closes it.</p>
+<h2 id="pulseview">PulseView<a class="heading-anchor" href="#pulseview" aria-label="Link to section: PulseView"><span aria-hidden="true">#</span></a></h2>
+<p>Connect the module&#39;s USB-C port to a computer. The serial port called <code>VGM Logic</code> speaks the protocol of the Raspberry Pi Pico driver: in PulseView, connect to a device, choose <strong>RaspberryPI PICO</strong>, the serial port, and scan. Take a nightly build of PulseView, because the last release doesn&#39;t have that driver. While a computer uses the analyzer, the app says that the module is busy.</p>
+<h2 id="cli">CLI<a class="heading-anchor" href="#cli" aria-label="Link to section: CLI"><span aria-hidden="true">#</span></a></h2>
+<p><code>vgm la [samples per second] [samples]</code> captures all pins and prints what each did: a quick check that module, link and wiring work.</p>
+<div class="doc-code code"><div class="doc-code-bar"><span class="doc-code-lang">code</span><button class="copy doc-copy-btn" type="button" data-copy="doc-code-1" data-copy-label="CLI code block" aria-label="Copy CLI code block">Copy</button></div><pre tabindex="0" role="group" aria-label="CLI code block"><code id="doc-code-1">&gt;: vgm la 1000000 100000
+100000 samples at 1000000 Hz
+GPIO 16: 1734 edges, high 61%, 9102 Hz
+...</code></pre><span class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-copy-status></span></div>
+<h2 id="writing-a-decoder">Writing a decoder<a class="heading-anchor" href="#writing-a-decoder" aria-label="Link to section: Writing a decoder"><span aria-hidden="true">#</span></a></h2>
+<p>Decoders are plugins on the SD card, <code>apps_data/vgm_bench/plugins/bench_*.fal</code>. The interface is <code>applications/system/vgm_bench/plugins/bench_decoder.h</code>: a decoder names its inputs and settings and turns stretches of levels into notes. <code>one_wire.c</code> is the shortest one to copy. <code>tests/host/vgm_bench/run.sh</code> checks the decoders on a computer.</p>
+        </div>
+      </article>
+
+      <aside class="docs-toc" aria-label="On this page">
+        <h2 class="docs-toc-heading">On this page</h2>
+        <nav aria-label="Table of contents">
+          <a href="#overview" class="active" aria-current="location">Overview</a>
+          <a href="#pins">Pins</a>
+          <a href="#the-app">The app</a>
+          <a href="#logic-analyzer" class="toc-sub">Logic Analyzer</a>
+          <a href="#oscilloscope" class="toc-sub">Oscilloscope</a>
+          <a href="#signal-generator" class="toc-sub">Signal Generator</a>
+          <a href="#big-screen" class="toc-sub">Big Screen</a>
+          <a href="#pulseview">PulseView</a>
+          <a href="#cli">CLI</a>
+          <a href="#writing-a-decoder">Writing a decoder</a>
+        </nav>
+      </aside>
+    </div>
+  </main>
+
+  <footer>
+    <p>Flipware is not affiliated with Flipper Devices Inc. or the Momentum team. "Flipper Zero" is
+      a trademark of Flipper Devices Inc., used only to name the device this firmware runs on.</p>
+    <p>This site uses Google Analytics to count visits and see which parts people read, so we know
+      what to work on. <button type="button" id="consent-open" class="link-btn">Analytics settings</button></p>
+  </footer>
+
+  <dialog id="consent" class="consent" aria-label="Analytics consent">
+    <h2 class="consent-title">Analytics consent</h2>
+    <p>Can we count your visit with Google Analytics? It helps us see what people read. No ads, no
+      selling data.</p>
+    <div class="consent-actions">
+      <button type="button" class="btn primary" data-consent="granted">Allow</button>
+      <button type="button" class="btn" data-consent="denied">No thanks</button>
+      <button type="button" class="btn" data-consent-close>Close</button>
+    </div>
+  </dialog>
+  <script type="module" src="/js/docs-page.js"></script>
+</body>
+</html>
