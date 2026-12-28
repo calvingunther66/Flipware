@@ -4,6 +4,14 @@ Roadmap 2.3, issue [#47](https://github.com/calvingunther66/Flipware/issues/47).
 Part 1 moved the 29 previously disabled decoders into SD plugins; Part 2 moved 43
 built-in protocols out of firmware flash and added Option C (`subghz_environment_load_plugins`).
 
+> The Sub-GHz library now runs from a flash slot, and its image there has every protocol of
+> every bundle ([ModuleSlots.md](ModuleSlots.md)). They take no RAM for their code, and
+> nothing is loaded from the SD card for them, so none is left out for lack of memory. In the
+> app a bundle is still the unit that is chosen by modulation and that Protocol Plugins
+> switches off. The `.fal` files are still built, for apps that carry their own copy of the
+> library (Quac!, ESubGHz Chat, ULC Relay). A new protocol goes into its bundle and into
+> `plugins/slot_registry.c`.
+
 ## Why
 
 The Sub-GHz app already runs from the SD card, but its protocol library stays in the
@@ -84,8 +92,9 @@ a protocol without loading all of them.
   followed by the protocols of the loaded bundles, and the app gives that to the
   environment. Everything that already looks protocols up by name or index (receiver,
   transmitter, Add Manually through `subghz_transmitter_alloc_init`) works unchanged.
-- **Not twice.** A bundle whose first protocol the firmware has itself is never loaded, here and
-  in the environment helper below. Today the firmware has none of them.
+- **Built in.** When the registry of the library has a bundle's protocols itself, as in the module
+  slot, "loading" the bundle only adds them to the app's registry. No file is opened and none of
+  the checks on memory apply. The environment helper below then has nothing to do.
 - **By modulation.** The app asks for the bundles that suit the preset in use: AM bundles
   for `AM270` and `AM650`, FM bundles for `FM238`, `FM476`, `FM12K` and custom presets
   with FM, FSK or MSK in the name. Bundles for the other modulation are unloaded.
@@ -180,7 +189,7 @@ takes 4 KB off the app and about 5 % off a bundle.
 - `tests/host/subghz_plugins`: the table, the sources and the manifest agree; which files the
   loader opens, when and in what order.
 - `scripts/subghz_read_check.py` (the `subghz` emulator check): Read decodes the unit tests'
-  recorded remotes with the bundles that really fit next to the app.
+  recorded remotes in the running app.
 - Unit tests (`applications/debug/unit_tests/tests/subghz/subghz_test.c`): `subghz_test_init()`
   and `subghz_plugins_decoders_test` load the `.fal` bundles via
   `subghz_environment_load_plugins()`, verify all firmware and plugin decoders/encoders

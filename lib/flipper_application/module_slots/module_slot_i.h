@@ -106,6 +106,12 @@ bool module_slot_wear_is_valid(const ModuleSlotWear* wear);
 uint32_t module_slot_wear_total(const ModuleSlotWear* wear);
 
 /**
+ * @brief Create the lock. Called at startup, so that it does not stay behind in the middle
+ * of the heap when the first app that needs a slot closes.
+ */
+void module_slot_init(void);
+
+/**
  * @brief Ensure the library is resident in internal flash and resolve a symbol hash.
  *
  * Returns immediately when the library is already there and was checked since boot.

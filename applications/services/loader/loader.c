@@ -1020,6 +1020,7 @@ static bool loader_do_get_application_launch_path(Loader* loader, FuriString* pa
 
 int32_t loader_srv(void* p) {
     UNUSED(p);
+    module_slot_init();
     Loader* loader = loader_alloc();
     furi_record_create(RECORD_LOADER, loader);
 
