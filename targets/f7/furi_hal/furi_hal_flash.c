@@ -79,10 +79,13 @@ const void* furi_hal_flash_get_free_start_address(void) {
     return &__free_flash_start__;
 }
 
+static size_t furi_hal_flash_get_radio_stack_address(void) {
+    uint32_t sfsa = (READ_REG(FLASH->SFR) & FLASH_SFR_SFSA) >> FLASH_SFR_SFSA_Pos;
+    return FLASH_BASE + sfsa * FURI_HAL_FLASH_PAGE_SIZE;
+}
+
 const void* furi_hal_flash_get_free_end_address(void) {
-    uint32_t sfr_reg_val = READ_REG(FLASH->SFR);
-    uint32_t sfsa = (READ_BIT(sfr_reg_val, FLASH_SFR_SFSA) >> FLASH_SFR_SFSA_Pos);
-    size_t sfsa_addr = (sfsa * FURI_HAL_FLASH_PAGE_SIZE) + FLASH_BASE;
+    size_t sfsa_addr = furi_hal_flash_get_radio_stack_address();
 #ifndef FURI_RAM_EXEC
     if(sfsa_addr > FURI_HAL_FLASH_MODULE_SLOT_START) {
         return (const void*)FURI_HAL_FLASH_MODULE_SLOT_START;
@@ -97,6 +100,41 @@ size_t furi_hal_flash_get_module_slot_start(void) {
 
 size_t furi_hal_flash_get_module_slot_size(void) {
     return FURI_HAL_FLASH_MODULE_SLOT_SIZE;
+}
+
+size_t furi_hal_flash_get_module_slot_journal(void) {
+    return FURI_HAL_FLASH_MODULE_SLOT_JOURNAL;
+}
+
+bool furi_hal_flash_module_slot_is_writable(void) {
+    return FURI_HAL_FLASH_MODULE_SLOT_JOURNAL + FURI_HAL_FLASH_PAGE_SIZE <=
+           furi_hal_flash_get_radio_stack_address();
+}
+
+static volatile bool furi_hal_flash_probe_active = false;
+static volatile bool furi_hal_flash_probe_failed = false;
+
+bool furi_hal_flash_probe(size_t address, size_t size) {
+    furi_hal_flash_probe_failed = false;
+    furi_hal_flash_probe_active = true;
+    __DSB();
+    for(size_t end = address + size; address < end && !furi_hal_flash_probe_failed;
+        address += sizeof(uint32_t)) {
+        (void)*(const volatile uint32_t*)address;
+    }
+    __DSB();
+    __ISB();
+    furi_hal_flash_probe_active = false;
+    return !furi_hal_flash_probe_failed;
+}
+
+bool furi_hal_flash_nmi_handler(void) {
+    if(!READ_BIT(FLASH->ECCR, FLASH_ECCR_ECCD)) return false;
+    /* The flag keeps the NMI pending until it is cleared (by writing 1) */
+    SET_BIT(FLASH->ECCR, FLASH_ECCR_ECCD);
+    furi_check(furi_hal_flash_probe_active, "Flash ECC error");
+    furi_hal_flash_probe_failed = true;
+    return true;
 }
 
 size_t furi_hal_flash_get_free_page_start_address(void) {
