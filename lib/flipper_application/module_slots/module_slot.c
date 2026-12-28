@@ -129,9 +129,10 @@ static const ModuleSlotLibrary module_slot_libraries[] = {
     [ModuleSlotIdSubGhz] = {MODULE_SLOT_DIR "/subghz.slot", "Sub-GHz", ModuleSlotMain},
 };
 
-/* .data and .bss of the resident libraries. Slot images are linked against its address. */
+/* .data and .bss of the resident libraries. Slot images are linked against its address, and
+ * module_slot.ld needs it at a multiple of 8. */
 uint32_t module_slot_ram[ModuleSlotCount][MODULE_SLOT_RAM_SIZE / sizeof(uint32_t)]
-    __attribute__((used));
+    __attribute__((used, aligned(8)));
 
 static struct {
     FuriMutex* mutex;

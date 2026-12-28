@@ -1,10 +1,16 @@
-"""Host tests for scripts/audit_slot_imports.py and the module-slot ABI."""
+"""Host tests for audit_slot_imports.py, build_slot.py and the module-slot ABI."""
 
+import contextlib
 import importlib.util
+import io
 import pathlib
 import re
+import struct
+import sys
 import tempfile
+import types
 import unittest
+from unittest import mock
 
 HERE = pathlib.Path(__file__).resolve().parent
 ROOT = HERE.parent.parent.parent
@@ -14,6 +20,9 @@ spec = importlib.util.spec_from_file_location(
 )
 audit = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(audit)
+
+sys.path.insert(0, str(ROOT / "scripts"))
+import build_slot  # noqa: E402
 
 
 class ApiSymbolMappingTests(unittest.TestCase):
@@ -137,6 +146,57 @@ class SlotLayoutTests(unittest.TestCase):
         }
         for name, number in re.findall(r'"(\w+)": (\d+)', modules):
             self.assertEqual(ids[name], number)
+
+
+class StampTests(unittest.TestCase):
+    """The header that scripts/build_slot.py writes into an image."""
+
+    def stamp(self, data_size):
+        header = struct.pack(
+            build_slot.HEADER_FMT,
+            build_slot.MODULE_SLOT_MAGIC,
+            build_slot.MODULE_SLOT_ABI_VERSION,
+            1,
+            0,
+            0,
+            b"\xff" * 8,
+            0,
+            1,
+            *(0,) * 5,
+        )
+        symbols = {
+            "__slot_length__": 4096,
+            "__slot_origin__": 0x08000000,
+            "__slot_ram__": 0x20000000,
+            "__slot_data_offset__": 256 - 8,
+            "__slot_data_size__": data_size,
+            "__slot_bss_size__": 0,
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            raw = pathlib.Path(tmp) / "raw"
+            out = pathlib.Path(tmp) / "out"
+            raw.write_bytes(header.ljust(256, b"\0"))
+            args = types.SimpleNamespace(
+                raw=raw, out=out, slot_elf=None, fw_elf=None, slot_id=1
+            )
+            with (
+                mock.patch.object(
+                    build_slot, "_parse_elf32", return_value=(symbols, None)
+                ),
+                mock.patch.object(build_slot, "compute_fw_build_id", return_value=7),
+                contextlib.redirect_stdout(io.StringIO()),
+            ):
+                build_slot.cmd_stamp(args)
+            return struct.unpack_from(build_slot.HEADER_FMT, out.read_bytes(), 0)
+
+    def test_image_with_all_of_its_data(self):
+        header = self.stamp(data_size=8)
+        self.assertEqual(header[3], 256)
+        self.assertEqual(header[-2], 8)
+
+    def test_data_past_the_end_is_refused(self):
+        with self.assertRaisesRegex(ValueError, "after the image"):
+            self.stamp(data_size=12)
 
 
 class SyntheticAppAuditTests(unittest.TestCase):

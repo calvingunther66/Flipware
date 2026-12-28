@@ -219,6 +219,11 @@ def cmd_stamp(args):
     data_offset = slot_syms["__slot_data_offset__"]
     data_size = slot_syms["__slot_data_size__"]
     bss_size = slot_syms["__slot_bss_size__"]
+    # The firmware refuses to load such an image
+    if data_offset + data_size > len(raw):
+        raise ValueError(
+            f".data ends at {data_offset + data_size}, after the image ({len(raw)} B)"
+        )
 
     def pack(crc):
         struct.pack_into(

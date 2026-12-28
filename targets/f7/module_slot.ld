@@ -52,6 +52,8 @@ SECTIONS {
     __slot_data_size__ = SIZEOF(.data);
     __slot_bss_size__ = SIZEOF(.bss);
 
+    /* Otherwise an empty .data is padded, and the header counts bytes that the image lacks */
+    ASSERT((__slot_ram__ & 7) == 0, "module_slot_ram must be aligned to 8 bytes")
     ASSERT(SIZEOF(.data) + SIZEOF(.bss) <= 64, "Module slot uses more than MODULE_SLOT_RAM_SIZE")
     ASSERT(__slot_data_offset__ + SIZEOF(.data) <= __slot_length__, "Module slot image is too big")
     ASSERT(SIZEOF(.init_array) == 0, "Module slot must not use static constructors")
