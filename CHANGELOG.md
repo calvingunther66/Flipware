@@ -27,9 +27,9 @@ tag with no section of its own fails the release job.
 ## Unreleased
 
 ### Fixed
-- Sub-GHz: opening a received signal, or leaving any other screen that owned the view being shown, no longer closes the whole app (#PRNUM)
-- Sub-GHz: Read decodes far more everyday remotes again. The SD card bundles are grouped by band and loaded for the frequency in use, without their encoders, when receiving starts. In the emulator 22 of the 33 AM remotes and weather stations recorded for the unit tests decode at 433.92 MHz, and all 7 at 315 MHz (#PRNUM)
-- Sub-GHz: the list of received signals no longer keeps pointers into a protocol bundle that may have been unloaded since (#PRNUM)
+- Sub-GHz: opening a received signal, or leaving any other screen that owned the view being shown, no longer closes the whole app (#687)
+- Sub-GHz: Read decodes far more everyday remotes again. The SD card bundles are grouped by band and loaded for the frequency in use, without their encoders, when receiving starts. In the emulator 22 of the 33 AM remotes and weather stations recorded for the unit tests decode at 433.92 MHz, and all 7 at 315 MHz (#687)
+- Sub-GHz: the list of received signals no longer keeps pointers into a protocol bundle that may have been unloaded since (#687)
 - GUI / Core Apps: `scene_manager_stop()` now clears `scene_id_stack` so repeated calls are idempotent, and closing GPIO, LF-RFID, Sub-GHz, Infrared, iButton, or NFC via CLI (`loader close`) or RPC now cleanly runs active scene teardown—including disabling the GPIO USB-UART bridge and freeing its state—without double `on_exit` calls on normal Back-button exit (ported from Unleashed `unlshd-098` PR #1290)
 - NFC: fixed inverted Bip verification check, added sector-0 prechecks to Disney Infinity and Saflok plugins (preserving immutable static keys), stopped MIFARE Classic poller reads from retrying rejected sector keys per block or sending redundant HALTs, and added RF field reset recovery on transient ISO 14443-3A activation errors before reporting card lost (ported from Unleashed `unlshd-098` PR #1257, #1258, #1261)
 - NFC: scaled ISO14443-A listener TXE wait timeout by frame time-on-air plus 10 ms and expanded ISO14443-3A listener TX and NFC Emu Trace frame buffers to 258 bytes so 64-page Ultralight `FAST_READ` replies transmit and trace without timeouts or crashes (ported from Unleashed PR #1313)
@@ -57,8 +57,8 @@ tag with no section of its own fails the release job.
 - Sub-GHz: `subghz decode_raw` on the USB CLI no longer reboots the Flipper with "out of memory" (#214)
 
 ### Updated
-- Sub-GHz: the app and its bundles are built without long calls, which leaves about 4 KB more RAM while the app is open (#PRNUM)
-- Build: every pull request now runs two more emulator checks, `ram` (free heap in the big apps and Sub-GHz Read with a phone connected) and `subghz` (Read decodes recorded remotes and sends one back) (#PRNUM)
+- Sub-GHz: the app and its bundles are built without long calls, which leaves about 4 KB more RAM while the app is open (#687)
+- Build: every pull request now runs two more emulator checks, `ram` (free heap in the big apps and Sub-GHz Read with a phone connected) and `subghz` (Read decodes recorded remotes and sends one back) (#687)
 - NFC: deduplicated MIFARE Classic sector keys in memory and filtered them against the user dictionary in a single sequential scan during key import, reducing worst-case 4K imports from 81 SD scans to at most 2 and skipping dictionary open when no keys are present
 - Sub-GHz: extracted shared Somfy RTS CRC, rolling counter, frame packing, Manchester upload, decoder state machine, and remote parsing helpers from `somfy_keytis.c` and `somfy_telis.c` into `lib/subghz/protocols/somfy_common.{h,c}` (also validating CRC on the newly decoded Keytis frame)
 - Storage: gated `/int` directory checks on folder-creating commands and cached verified `/ext/.int` and `/ext/apps_data/<appid>` existence per SD mount (with automatic invalidation on unmount, remount, format, remove, and rename), eliminating redundant FatFs `f_stat` SPI lookups on repeated `/int` and `/data` operations
