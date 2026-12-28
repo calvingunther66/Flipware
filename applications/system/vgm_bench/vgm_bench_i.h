@@ -7,6 +7,7 @@
 #include "helpers/bench_wave.h"
 #include "scenes/vgm_bench_scene.h"
 #include "views/note_list.h"
+#include "views/remote_view.h"
 #include "views/scope_view.h"
 #include "views/wave_view.h"
 
@@ -32,6 +33,8 @@ typedef enum {
     VgmBenchViewWave,
     VgmBenchViewNotes,
     VgmBenchViewScope,
+    VgmBenchViewRemote,
+    VgmBenchViewCount,
 } VgmBenchView;
 
 typedef enum {
@@ -104,6 +107,7 @@ struct VgmBench {
     WaveView* wave_view;
     NoteList* note_list;
     ScopeView* scope_view;
+    RemoteView* remote_view;
 
     BenchClient* client;
 

@@ -179,6 +179,8 @@ class BenchModel:
             0x24: self.gen_spi,
             0x25: self.gen_replay,
             0x26: self.gen_stop,
+            0x30: self.screen,
+            0x31: self.screen_key,
         }
         job = jobs.get(data[0]) if data else None
         try:
@@ -406,6 +408,18 @@ class BenchModel:
         self.log("bench: all outputs off")
         return b""
 
+    # The big screen
+
+    def screen(self, r):
+        on = r.get(1)
+        self.log(f"bench: big screen {'on' if on else 'off'}")
+        self.capture = self.scope = None
+        return b""
+
+    def screen_key(self, r):
+        self.log(f"bench: big screen key {r.get(1)}")
+        return b""
+
 
 def module(argv):
     v = vgm_v2.make_module()
@@ -625,6 +639,19 @@ def checks(firmware, shots=None, golden=False):
         press("right")
         check("... slower", new("bench: scope 0x1 at 8000"), vgm.out)
         press("back")
+
+        # The Flipper as the big screen's remote control
+        press("down", "down", "ok")
+        shot("big-screen")
+        press("right", "down", "ok")
+        press("ok", hold=True)
+        press("back")
+        keys = re.findall(r"bench: big screen (.+)", vgm.out)
+        check(
+            "the big screen: on, its keys, off",
+            keys == ["on", "key 4", "key 2", "key 5", "key 6", "off"],
+            f"{keys}",
+        )
 
         press("back")
         _, out = bench.fe("cli", "loader info")

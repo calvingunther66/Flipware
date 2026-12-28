@@ -24,6 +24,8 @@ typedef enum {
     BenchLinkGenReplay = 0x25,
     BenchLinkGenStop = 0x26,
     BenchLinkGenStatus = 0x27,
+    BenchLinkScreen = 0x30,
+    BenchLinkScreenKey = 0x31,
 } BenchLinkOp;
 
 typedef enum {
@@ -48,6 +50,16 @@ typedef enum {
     BenchStateDone,
     BenchStateFailed,
 } BenchState;
+
+// What BenchLinkScreenKey takes
+typedef enum {
+    BenchScreenKeyUp = 1,
+    BenchScreenKeyDown,
+    BenchScreenKeyLeft,
+    BenchScreenKeyRight,
+    BenchScreenKeyTrigger,
+    BenchScreenKeyHold,
+} BenchScreenKey;
 
 #define BENCH_CHANNELS 11
 #define BENCH_ANALOG   4 // GPIO 26-29, which are channels 4-7

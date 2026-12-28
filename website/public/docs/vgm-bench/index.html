@@ -166,7 +166,7 @@
           </a>
         </header>
         <div class="docs-content">
-<p>A small electronics bench for the Video Game Module: a logic analyzer with 11 channels, a two-channel scope and a signal generator, on the Flipper&#39;s own screen or on a computer with PulseView. It needs Flipware&#39;s firmware on the module (<code>vgm info</code> on the CLI shows its version).</p>
+<p>A small electronics bench for the Video Game Module: a logic analyzer with 11 channels, a two-channel scope and a signal generator, on the Flipper&#39;s own screen, on HDMI, or on a computer with PulseView. It needs Flipware&#39;s firmware on the module (<code>vgm info</code> on the CLI shows its version).</p>
 <blockquote><p><strong>3.3 V signals only.</strong> The module&#39;s pins go straight to its RP2040 chip, which has no protection. A 5 V signal, an RS-232 port (up to ±15 V) or a car&#39;s wiring destroys it. Use a level shifter for anything that isn&#39;t 3.3 V logic, and connect the grounds of both sides before the signals.</p></blockquote>
 <h2 id="pins">Pins<a class="heading-anchor" href="#pins" aria-label="Link to section: Pins"><span aria-hidden="true">#</span></a></h2>
 <p>The bench uses the breakout pins of the module.</p>
@@ -185,6 +185,8 @@
 <p>The module&#39;s converter takes 500,000 samples per second, shared by the inputs. Signals up to about 50 kHz look right; for faster ones use the logic analyzer.</p>
 <h3 id="signal-generator">Signal Generator<a class="heading-anchor" href="#signal-generator" aria-label="Link to section: Signal Generator"><span aria-hidden="true">#</span></a></h3>
 <p>A clock with adjustable duty, UART, I2C and SPI messages, or the last capture again. The output goes on while you use the analyzer or the scope, so one wire from an output to an input is enough to try everything. It stops with <strong>Stop Output</strong> or when you leave the app. I2C lines are only pulled low, as on a real bus, so they need pull-up resistors.</p>
+<h3 id="big-screen">Big Screen<a class="heading-anchor" href="#big-screen" aria-label="Link to section: Big Screen"><span aria-hidden="true">#</span></a></h3>
+<p>The pins 16 to 29 live on HDMI and in the USB viewer (<code>/vgm/</code> on the website or <code>scripts/vgm_display.py</code>), eight at a time, with frequency and duty. The Flipper is the remote control: Left and Right change the time per division, Up and Down choose a pin, OK sets a trigger on it (rising, falling, off) and holding OK stops the picture. With a keyboard on the viewer the same is on the arrow keys, Enter and Space, and Esc closes it.</p>
 <h2 id="pulseview">PulseView<a class="heading-anchor" href="#pulseview" aria-label="Link to section: PulseView"><span aria-hidden="true">#</span></a></h2>
 <p>Connect the module&#39;s USB-C port to a computer. The serial port called <code>VGM Logic</code> speaks the protocol of the Raspberry Pi Pico driver: in PulseView, connect to a device, choose <strong>RaspberryPI PICO</strong>, the serial port, and scan. While a computer uses the analyzer, the app says that the module is busy.</p>
 <h2 id="cli">CLI<a class="heading-anchor" href="#cli" aria-label="Link to section: CLI"><span aria-hidden="true">#</span></a></h2>
@@ -207,6 +209,7 @@ GPIO 16: 1734 edges, high 61%, 9102 Hz
           <a href="#logic-analyzer" class="toc-sub">Logic Analyzer</a>
           <a href="#oscilloscope" class="toc-sub">Oscilloscope</a>
           <a href="#signal-generator" class="toc-sub">Signal Generator</a>
+          <a href="#big-screen" class="toc-sub">Big Screen</a>
           <a href="#pulseview">PulseView</a>
           <a href="#cli">CLI</a>
           <a href="#writing-a-decoder">Writing a decoder</a>

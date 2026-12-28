@@ -1,6 +1,6 @@
 # VGM Bench
 
-A small electronics bench for the Video Game Module: a logic analyzer with 11 channels, a two-channel scope and a signal generator, on the Flipper's own screen or on a computer with PulseView. It needs Flipware's firmware on the module (`vgm info` on the CLI shows its version).
+A small electronics bench for the Video Game Module: a logic analyzer with 11 channels, a two-channel scope and a signal generator, on the Flipper's own screen, on HDMI, or on a computer with PulseView. It needs Flipware's firmware on the module (`vgm info` on the CLI shows its version).
 
 > **3.3 V signals only.** The module's pins go straight to its RP2040 chip, which has no protection. A 5 V signal, an RS-232 port (up to ±15 V) or a car's wiring destroys it. Use a level shifter for anything that isn't 3.3 V logic, and connect the grounds of both sides before the signals.
 
@@ -54,6 +54,10 @@ The module's converter takes 500,000 samples per second, shared by the inputs. S
 ### Signal Generator
 
 A clock with adjustable duty, UART, I2C and SPI messages, or the last capture again. The output goes on while you use the analyzer or the scope, so one wire from an output to an input is enough to try everything. It stops with **Stop Output** or when you leave the app. I2C lines are only pulled low, as on a real bus, so they need pull-up resistors.
+
+### Big Screen
+
+The pins 16 to 29 live on HDMI and in the USB viewer (`/vgm/` on the website or `scripts/vgm_display.py`), eight at a time, with frequency and duty. The Flipper is the remote control: Left and Right change the time per division, Up and Down choose a pin, OK sets a trigger on it (rising, falling, off) and holding OK stops the picture. With a keyboard on the viewer the same is on the arrow keys, Enter and Space, and Esc closes it.
 
 ## PulseView
 

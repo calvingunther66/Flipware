@@ -382,6 +382,7 @@ static void test_uart_late(void) {
     const uint8_t* text = (const uint8_t*)"Hello, Flipper";
     for(uint32_t from = 0; from < 1400; from += 7) {
         maker_begin(&maker, 96000, 1);
+        if(!from) maker_sink(&maker, 1, 20);
         late = from;
         bench_synth_uart(&uart, 96000, text, 14, late_sink, &maker);
         maker_sink(&maker, 1, 150);
@@ -399,7 +400,7 @@ static void test_uart_late(void) {
             listing);
         for(size_t n = 0; n < note_count; n++)
             CHECK(!notes[n].flags, "from %u: %s", from, listing);
-        if(!from) CHECK(length == 2 * strlen(whole) + 1, "%s", listing);
+        if(from < 5) CHECK(length == 2 * strlen(whole) + 1, "%s", listing);
         bench_capture_clear(&maker.capture);
     }
 }

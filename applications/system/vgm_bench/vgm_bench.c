@@ -103,6 +103,7 @@ static VgmBench* vgm_bench_alloc(void) {
     ADD_VIEW(wave_view, Wave, wave_view_alloc, wave_view_get_view);
     ADD_VIEW(note_list, Notes, note_list_alloc, note_list_get_view);
     ADD_VIEW(scope_view, Scope, scope_view_alloc, scope_view_get_view);
+    ADD_VIEW(remote_view, Remote, remote_view_alloc, remote_view_get_view);
 #undef ADD_VIEW
 
     // What to start with: a UART at 115200 on the first pin
@@ -131,7 +132,7 @@ static void vgm_bench_free(VgmBench* app) {
     }
 
     vgm_bench_forget(app);
-    for(VgmBenchView id = 0; id <= VgmBenchViewScope; id++) {
+    for(VgmBenchView id = 0; id < VgmBenchViewCount; id++) {
         view_dispatcher_remove_view(app->view_dispatcher, id);
     }
     submenu_free(app->submenu);
@@ -143,6 +144,7 @@ static void vgm_bench_free(VgmBench* app) {
     wave_view_free(app->wave_view);
     note_list_free(app->note_list);
     scope_view_free(app->scope_view);
+    remote_view_free(app->remote_view);
     scene_manager_free(app->scene_manager);
     view_dispatcher_free(app->view_dispatcher);
     if(app->decoders) bench_decoders_free(app->decoders);
