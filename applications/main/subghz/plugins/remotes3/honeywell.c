@@ -1,4 +1,5 @@
 #include "honeywell.h"
+#include "../subghz_plugin_encoder.h"
 
 #include <lib/toolbox/manchester_decoder.h>
 #include <lib/toolbox/manchester_encoder.h>
@@ -77,7 +78,7 @@ const SubGhzProtocol subghz_protocol_honeywell = {
     .type = SubGhzProtocolTypeStatic,
     .flag = SubGhzProtocolFlag_315 | SubGhzProtocolFlag_AM | SubGhzProtocolFlag_Decodable |
             SubGhzProtocolFlag_Load | SubGhzProtocolFlag_Save | SubGhzProtocolFlag_Send,
-    .encoder = &subghz_protocol_honeywell_encoder,
+    .encoder = SUBGHZ_PLUGIN_ENCODER(subghz_protocol_honeywell_encoder),
     .decoder = &subghz_protocol_honeywell_decoder,
     .filter = SubGhzProtocolFilter_Sensors,
 

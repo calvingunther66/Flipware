@@ -87,7 +87,7 @@ void subghz_scene_save_name_on_enter(void* context) {
     furi_string_free(file_name);
     furi_string_free(dir_name);
 
-    view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdTextInput);
+    subghz_switch_to_view(subghz, SubGhzViewIdTextInput);
 }
 
 bool subghz_scene_save_name_on_event(void* context, SceneManagerEvent event) {

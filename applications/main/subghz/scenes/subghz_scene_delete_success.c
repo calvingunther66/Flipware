@@ -18,7 +18,7 @@ void subghz_scene_delete_success_on_enter(void* context) {
     popup_set_context(popup, subghz);
     popup_set_callback(popup, subghz_scene_delete_success_popup_callback);
     popup_enable_timeout(popup);
-    view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdPopup);
+    subghz_switch_to_view(subghz, SubGhzViewIdPopup);
 }
 
 bool subghz_scene_delete_success_on_event(void* context, SceneManagerEvent event) {

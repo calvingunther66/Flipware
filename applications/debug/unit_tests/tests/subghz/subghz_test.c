@@ -1574,23 +1574,23 @@ MU_TEST(subghz_history_dedup_test) {
     mu_assert_int_eq(4, subghz_history_get_item(history));
 
     mu_assert(
-        subghz_history_get_protocol(history, 0) == &subghz_test_history_proto_b,
+        subghz_history_is_protocol(history, 0, &subghz_test_history_proto_b),
         "Expected ProtoB at idx 0");
     mu_assert_int_eq(0x00000000, subghz_history_get_hash_data(history, 0));
 
     mu_assert(
-        subghz_history_get_protocol(history, 1) == &subghz_test_history_proto_a,
+        subghz_history_is_protocol(history, 1, &subghz_test_history_proto_a),
         "Expected ProtoA at idx 1");
     mu_assert_int_eq(0xDEADBEEF, subghz_history_get_hash_data(history, 1));
 
     mu_assert(
-        subghz_history_get_protocol(history, 2) == &subghz_test_history_proto_a,
+        subghz_history_is_protocol(history, 2, &subghz_test_history_proto_a),
         "Expected ProtoA at idx 2");
     mu_assert_int_eq(0x00000000, subghz_history_get_hash_data(history, 2));
     mu_assert_int_eq(1, subghz_history_get_repeats(history, 2));
 
     mu_assert(
-        subghz_history_get_protocol(history, 3) == &subghz_test_history_proto_b,
+        subghz_history_is_protocol(history, 3, &subghz_test_history_proto_b),
         "Expected ProtoB at idx 3");
     mu_assert_int_eq(0xDEADBEEF, subghz_history_get_hash_data(history, 3));
     mu_assert_int_eq(1, subghz_history_get_repeats(history, 3));

@@ -97,7 +97,7 @@ void subghz_scene_set_serial_on_enter(void* context) {
         subghz,
         byte_ptr,
         byte_count);
-    view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdByteInput);
+    subghz_switch_to_view(subghz, SubGhzViewIdByteInput);
 }
 
 bool subghz_scene_set_serial_on_event(void* context, SceneManagerEvent event) {

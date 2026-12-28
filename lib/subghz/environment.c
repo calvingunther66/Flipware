@@ -146,9 +146,11 @@ void subghz_environment_reset_keeloq(SubGhzEnvironment* instance) {
     subghz_keystore_reset_kl(instance->keystore);
 }
 
-static bool subghz_environment_has_fal_ext(const char* name) {
+// Protocol bundles only, and of those not the receive-only builds ("_rx") the app also has
+static bool subghz_environment_is_bundle(const char* name) {
     size_t len = strlen(name);
-    return len > 4 && strcmp(name + len - 4, ".fal") == 0;
+    return len > 7 && strncmp(name, "subghz_plugin_", 14) == 0 &&
+           strcmp(name + len - 4, ".fal") == 0 && strcmp(name + len - 7, "_rx.fal") != 0;
 }
 
 static void subghz_environment_ensure_plugin_assets(Storage* storage) {
@@ -185,7 +187,7 @@ static size_t subghz_environment_scan_plugin_dir(Storage* storage, char*** out_n
     if(storage_dir_open(dir, SUBGHZ_ENV_PLUGINS_DIR)) {
         char buf[128];
         while(storage_dir_read(dir, NULL, buf, sizeof(buf))) {
-            if(!subghz_environment_has_fal_ext(buf)) continue;
+            if(!subghz_environment_is_bundle(buf)) continue;
             if(name_count == name_cap) {
                 size_t new_cap = name_cap ? name_cap * 2 : 8;
                 names = realloc(names, new_cap * sizeof(char*));

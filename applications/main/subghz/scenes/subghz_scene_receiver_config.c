@@ -765,18 +765,8 @@ void subghz_scene_receiver_config_on_enter(void* context) {
        SubGhzCustomEventManagerSet) {
         item =
             variable_item_list_add(subghz->variable_item_list, "Protocol Plugins", 1, NULL, NULL);
-        char plugins_text[24];
-        size_t skipped = subghz_txrx_plugins_get_skipped_count(subghz->txrx);
-        if(skipped > 0) {
-            snprintf(plugins_text, sizeof(plugins_text), "!%zu skip", skipped);
-        } else {
-            snprintf(
-                plugins_text,
-                sizeof(plugins_text),
-                "%zu/%zu",
-                subghz_txrx_plugins_get_loaded_count(subghz->txrx),
-                subghz_txrx_plugins_get_bundle_count(subghz->txrx));
-        }
+        char plugins_text[16];
+        subghz_txrx_plugins_get_summary(subghz->txrx, plugins_text, sizeof(plugins_text));
         variable_item_set_current_value_text(item, plugins_text);
 
         // Reset to default
@@ -812,7 +802,7 @@ void subghz_scene_receiver_config_on_enter(void* context) {
         scene_manager_get_scene_state(subghz->scene_manager, SubGhzSceneReceiverConfig));
     scene_manager_set_scene_state(subghz->scene_manager, SubGhzSceneReceiverConfig, 0);
 
-    view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdVariableItemList);
+    subghz_switch_to_view(subghz, SubGhzViewIdVariableItemList);
 }
 
 bool subghz_scene_receiver_config_on_event(void* context, SceneManagerEvent event) {
@@ -850,7 +840,7 @@ bool subghz_scene_receiver_config_on_event(void* context, SceneManagerEvent even
                 100000,
                 999999);
             receiver_config_view = SubGhzReceiverConfigViewNumberInput;
-            view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdNumberInput);
+            subghz_switch_to_view(subghz, SubGhzViewIdNumberInput);
             consumed = true;
         } else if(event.event == SubGhzCustomEventNumberInputDone) {
             uint32_t frequency = receiver_config_manual_frequency;
@@ -881,7 +871,7 @@ bool subghz_scene_receiver_config_on_event(void* context, SceneManagerEvent even
                 variable_item_set_current_value_text(freq_item, text_buf);
             }
             receiver_config_view = SubGhzReceiverConfigViewList;
-            view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdVariableItemList);
+            subghz_switch_to_view(subghz, SubGhzViewIdVariableItemList);
             consumed = true;
         } else if(event.event == SubGhzCustomEventNumberInputError) {
             Popup* popup = subghz_get_popup(subghz);
@@ -899,24 +889,24 @@ bool subghz_scene_receiver_config_on_event(void* context, SceneManagerEvent even
             popup_set_timeout(popup, 1500);
             popup_enable_timeout(popup);
             receiver_config_view = SubGhzReceiverConfigViewPopup;
-            view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdPopup);
+            subghz_switch_to_view(subghz, SubGhzViewIdPopup);
             consumed = true;
         } else if(event.event == SubGhzCustomEventNumberInputRetry) {
             // Back may have closed the popup before this event arrived
             if(receiver_config_view == SubGhzReceiverConfigViewPopup) {
                 receiver_config_view = SubGhzReceiverConfigViewNumberInput;
-                view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdNumberInput);
+                subghz_switch_to_view(subghz, SubGhzViewIdNumberInput);
             }
             consumed = true;
         }
     } else if(event.type == SceneManagerEventTypeBack) {
         if(receiver_config_view == SubGhzReceiverConfigViewPopup) {
             receiver_config_view = SubGhzReceiverConfigViewNumberInput;
-            view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdNumberInput);
+            subghz_switch_to_view(subghz, SubGhzViewIdNumberInput);
             consumed = true;
         } else if(receiver_config_view == SubGhzReceiverConfigViewNumberInput) {
             receiver_config_view = SubGhzReceiverConfigViewList;
-            view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdVariableItemList);
+            subghz_switch_to_view(subghz, SubGhzViewIdVariableItemList);
             consumed = true;
         }
     }

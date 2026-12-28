@@ -1,4 +1,5 @@
 #include "elplast.h"
+#include "../subghz_plugin_encoder.h"
 #include <lib/subghz/blocks/const.h>
 #include <lib/subghz/blocks/decoder.h>
 #include <lib/subghz/blocks/encoder.h>
@@ -65,7 +66,7 @@ const SubGhzProtocol subghz_protocol_elplast = {
             SubGhzProtocolFlag_Load | SubGhzProtocolFlag_Save | SubGhzProtocolFlag_Send,
 
     .decoder = &subghz_protocol_elplast_decoder,
-    .encoder = &subghz_protocol_elplast_encoder,
+    .encoder = SUBGHZ_PLUGIN_ENCODER(subghz_protocol_elplast_encoder),
 };
 
 void* subghz_protocol_encoder_elplast_alloc(SubGhzEnvironment* environment) {
