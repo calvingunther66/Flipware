@@ -510,22 +510,34 @@ class CommandLine(unittest.TestCase):
     def test_module_slot_reservation_and_slot_reporting(self):
         with tempfile.TemporaryDirectory() as d:
             elf = os.path.join(d, "fw.elf")
-            slot_start = RADIO - 36 * 1024
+            slot_start = RADIO - 168 * 1024
+            small_start = RADIO - 40 * 1024
             slot_end = RADIO
             syms = list(SYMBOLS) + [
                 ("__module_slot_start__", 0, "notype", slot_start),
+                ("__module_slot_small_start__", 0, "notype", small_start),
                 ("__module_slot_end__", 0, "notype", slot_end),
             ]
-            write(elf, make_elf(700_000, 70_000, 900, 5_000, syms))
+            write(elf, make_elf(500_000, 70_000, 900, 5_000, syms))
             slots_dir = os.path.join(d, "slots")
             os.makedirs(slots_dir)
-            slot_hdr = struct.pack(
-                "<IHHIIII", 0x4C534C46, 1, 1, 20_000, 0xCAFEBABE, 0x12345678, 42
-            )
-            write(
-                os.path.join(slots_dir, "lfrfid.slot"),
-                slot_hdr + b"\x00" * (20_000 - 24),
-            )
+            for name, slot_id, size, address in (
+                ("lfrfid.slot", 1, 20_480, small_start),
+                ("nfc.slot", 2, 65_536, slot_start),
+            ):
+                slot_hdr = struct.pack(
+                    "<IHHII8sIII",
+                    0x4C534C46,
+                    2,
+                    slot_id,
+                    size,
+                    0xCAFEBABE,
+                    b"\xff" * 8,
+                    0x12345678,
+                    42,
+                    address,
+                )
+                write(os.path.join(slots_dir, name), slot_hdr.ljust(size, b"\0"))
             bpath = os.path.join(d, "budget.json")
             write(
                 bpath,
@@ -551,18 +563,19 @@ class CommandLine(unittest.TestCase):
             self.assertEqual(code, 0)
             with open(out_json) as f:
                 saved = json.load(f)
-            self.assertEqual(saved["slot_reserved"], 36 * 1024)
+            self.assertEqual(saved["slot_reserved"], 168 * 1024)
             self.assertEqual(
-                saved["free_flash"], slot_start - (FLASH + 700_000 + 70_000 + 900)
+                saved["free_flash"], slot_start - (FLASH + 500_000 + 70_000 + 900)
             )
-            self.assertEqual(len(saved["slots"]), 1)
+            self.assertEqual(len(saved["slots"]), 2)
             self.assertEqual(saved["slots"][0]["name"], "lfrfid.slot")
-            self.assertEqual(saved["slots"][0]["size"], 20_000)
+            self.assertEqual(saved["slots"][0]["size"], 20_480)
             self.assertEqual(saved["slots"][0]["symbol_count"], 42)
             with open(out_md) as f:
                 md = f.read()
-            self.assertIn("Free flash below module slot", md)
-            self.assertIn("`lfrfid.slot`", md)
+            self.assertIn("Free flash below module slots", md)
+            self.assertIn("| Slot `lfrfid.slot` | 20,480 B / 40,960 B (50.0%)", md)
+            self.assertIn("| Slot `nfc.slot` | 65,536 B / 131,072 B (50.0%)", md)
 
 
 SAMPLE_MAP = """\

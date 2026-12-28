@@ -23,9 +23,11 @@ from fbt import lto  # noqa: E402
 from fbt.sdk.hashes import gnu_sym_hash  # noqa: E402
 
 MODULE_SLOT_MAGIC = 0x4C534C46
-MODULE_SLOT_ABI_VERSION = 1
-HEADER_FMT = "<IHHIIII"
+MODULE_SLOT_ABI_VERSION = 2
+# ModuleSlotHeader in lib/flipper_application/module_slots/module_slot_i.h
+HEADER_FMT = "<IHHII8sIIIIIHH"
 HEADER_SIZE = struct.calcsize(HEADER_FMT)
+CRC_START = struct.calcsize("<IHHII8s")
 PT_LOAD = 1
 
 
@@ -124,30 +126,36 @@ def cmd_externs(args):
     args.out.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def _load_slot_api_symbols(root: pathlib.Path, csv_path: pathlib.Path, group: str):
+def _load_slot_api_symbols(
+    root: pathlib.Path, csv_path: pathlib.Path, group: str, extra: tuple[str, ...] = ()
+):
     sym_map = audit_slot_imports.load_api_symbol_groups(root, csv_path, groups=(group,))
     with open(csv_path, newline="", encoding="utf-8") as f:
         rows = list(csv.DictReader(f))
 
-    entries = []
-    seen_hashes = {}
+    exported = [(name, "Function") for name in extra]
     for row in rows:
         if row["status"] != "+" or row["entry"] not in ("Function", "Variable"):
             continue
-        name = row["name"]
-        if group in sym_map.get(name, ()):
-            h = gnu_sym_hash(name)
-            if h in seen_hashes:
-                raise ValueError(f"Hash collision: {seen_hashes[h]} vs {name}")
-            seen_hashes[h] = name
-            entries.append((h, name, row["entry"]))
+        if group in sym_map.get(row["name"], ()):
+            exported.append((row["name"], row["entry"]))
+
+    entries = []
+    seen_hashes = {}
+    for name, kind in exported:
+        h = gnu_sym_hash(name)
+        if h in seen_hashes:
+            raise ValueError(f"Hash collision: {seen_hashes[h]} vs {name}")
+        seen_hashes[h] = name
+        entries.append((h, name, kind))
 
     entries.sort(key=lambda item: item[0])
     return entries
 
 
 def cmd_meta(args):
-    entries = _load_slot_api_symbols(args.root, args.csv, args.group)
+    extra = tuple(filter(None, args.extra.split(",")))
+    entries = _load_slot_api_symbols(args.root, args.csv, args.group, extra)
     decls = []
     rows = []
     for h, name, kind in entries:
@@ -172,6 +180,7 @@ def cmd_meta(args):
         f"    .slot_id = {args.slot_id}U,",
         "    .image_size = 0U,",
         "    .payload_crc32 = 0U,",
+        "    .wear = {.loads = {[0 ... ModuleSlotIdCount - 2] = 0xFFFFU}, .check = 0xFFFFU},",
         "    .fw_build_id = 0U,",
         f"    .symbol_count = {len(entries)}U,",
         "};",
@@ -190,37 +199,57 @@ def cmd_stamp(args):
     raw = bytearray(args.raw.read_bytes())
     if len(raw) < HEADER_SIZE:
         raise ValueError(f"Raw slot binary too small ({len(raw)} B)")
-    if len(raw) > args.max_size:
-        raise ValueError(
-            f"Slot image {len(raw)} B exceeds slot capacity {args.max_size} B"
-        )
 
-    magic, abi_ver, slot_id, _, _, _, sym_count = struct.unpack_from(HEADER_FMT, raw, 0)
+    slot_syms, _ = _parse_elf32(args.slot_elf)
+    capacity = slot_syms["__slot_length__"]
+    if len(raw) > capacity:
+        raise ValueError(f"Slot image {len(raw)} B exceeds slot capacity {capacity} B")
+
+    magic, abi_ver, slot_id, _, _, wear, _, sym_count, *_ = struct.unpack_from(
+        HEADER_FMT, raw, 0
+    )
     if magic != MODULE_SLOT_MAGIC:
         raise ValueError(f"Unexpected magic 0x{magic:08X}")
     if abi_ver != MODULE_SLOT_ABI_VERSION or slot_id != args.slot_id:
         raise ValueError(f"Unexpected ABI/slot_id: {abi_ver}/{slot_id}")
+    if wear != b"\xff" * 8:
+        raise ValueError("The wear field must be left erased in the file")
 
     fw_build_id = compute_fw_build_id(args.fw_elf)
-    payload_crc32 = zlib.crc32(raw[HEADER_SIZE:]) & 0xFFFFFFFF
-    struct.pack_into(
-        HEADER_FMT,
-        raw,
-        0,
-        magic,
-        abi_ver,
-        slot_id,
-        len(raw),
-        payload_crc32,
-        fw_build_id,
-        sym_count,
-    )
+    data_offset = slot_syms["__slot_data_offset__"]
+    data_size = slot_syms["__slot_data_size__"]
+    bss_size = slot_syms["__slot_bss_size__"]
+
+    def pack(crc):
+        struct.pack_into(
+            HEADER_FMT,
+            raw,
+            0,
+            magic,
+            abi_ver,
+            slot_id,
+            len(raw),
+            crc,
+            wear,
+            fw_build_id,
+            sym_count,
+            slot_syms["__slot_origin__"],
+            slot_syms["__slot_ram__"],
+            data_offset,
+            data_size,
+            bss_size,
+        )
+
+    pack(0)
+    payload_crc32 = zlib.crc32(raw[CRC_START:]) & 0xFFFFFFFF
+    pack(payload_crc32)
 
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_bytes(raw)
     print(
-        f"\tSLOT\t{args.out}: {len(raw)} B / {args.max_size} B "
-        f"({sym_count} syms, build 0x{fw_build_id:08X}, crc 0x{payload_crc32:08X})"
+        f"\tSLOT\t{args.out}: {len(raw)} B / {capacity} B "
+        f"({sym_count} syms, {data_size}+{bss_size} B RAM, "
+        f"build 0x{fw_build_id:08X}, crc 0x{payload_crc32:08X})"
     )
 
 
@@ -239,6 +268,11 @@ def main(argv=None) -> int:
     p_meta.add_argument("--csv", type=pathlib.Path, required=True)
     p_meta.add_argument("--group", required=True)
     p_meta.add_argument("--slot-id", type=int, required=True)
+    p_meta.add_argument(
+        "--extra",
+        default="",
+        help="functions to export besides the API, comma-separated",
+    )
     p_meta.add_argument("--out", type=pathlib.Path, required=True)
     p_meta.set_defaults(func=cmd_meta)
 
@@ -246,7 +280,7 @@ def main(argv=None) -> int:
     p_stamp.add_argument("--raw", type=pathlib.Path, required=True)
     p_stamp.add_argument("--fw-elf", type=pathlib.Path, required=True)
     p_stamp.add_argument("--slot-id", type=int, required=True)
-    p_stamp.add_argument("--max-size", type=int, default=36 * 1024)
+    p_stamp.add_argument("--slot-elf", type=pathlib.Path, required=True)
     p_stamp.add_argument("--out", type=pathlib.Path, required=True)
     p_stamp.set_defaults(func=cmd_stamp)
 

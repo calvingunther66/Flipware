@@ -9,6 +9,7 @@
 #include <dialogs/dialogs.h>
 #include <toolbox/path.h>
 #include <flipper_application/flipper_application.h>
+#include <flipper_application/module_slots/module_slot_i.h>
 #include <loader/firmware_api/firmware_api.h>
 
 #include <momentum/asset_packs.h>
@@ -135,9 +136,18 @@ static void loader_show_gui_error(
         case LoaderStatusErrorInvalidManifest:
             loader_dialog_prepare_and_show(dialogs, &err_invalid_manifest);
             break;
-        case LoaderStatusErrorMissingImports:
-            loader_dialog_prepare_and_show(dialogs, &err_missing_imports);
+        case LoaderStatusErrorMissingImports: {
+            const char* title;
+            const char* text;
+            if(module_slot_get_error(&title, &text)) {
+                dialog_message_set_header(message, title, 64, 3, AlignCenter, AlignTop);
+                dialog_message_set_text(message, text, 64, 35, AlignCenter, AlignCenter);
+                dialog_message_show(dialogs, message);
+            } else {
+                loader_dialog_prepare_and_show(dialogs, &err_missing_imports);
+            }
             break;
+        }
         case LoaderStatusErrorHWMismatch:
             loader_dialog_prepare_and_show(dialogs, &err_hw_target_mismatch);
             break;
@@ -637,7 +647,11 @@ static LoaderMessageLoaderStatusResult loader_start_external_app(
         FURI_LOG_I(TAG, "Loaded in %zums", (size_t)(furi_get_tick() - start));
         if(load_status != FlipperApplicationLoadStatusSuccess) {
             if(api_mismatch) goto api_mismatch_bypass_failed;
-            const char* err_msg = flipper_application_load_status_to_string(load_status);
+            const char* err_title;
+            const char* err_msg;
+            if(!module_slot_get_error(&err_title, &err_msg)) {
+                err_msg = flipper_application_load_status_to_string(load_status);
+            }
             result.value = loader_make_status_error(
                 LoaderStatusErrorInternal, error_message, "Load failed, %s: %s", path, err_msg);
             result.error = loader_status_error_from_load_status(load_status);

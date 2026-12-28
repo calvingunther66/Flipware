@@ -2,6 +2,7 @@
 
 import importlib.util
 import pathlib
+import re
 import tempfile
 import unittest
 
@@ -70,6 +71,65 @@ class ApiSymbolMappingTests(unittest.TestCase):
             multi_paths.get("applications/external/seader"),
             {"lfrfid", "nfc"},
         )
+
+
+class SlotLayoutTests(unittest.TestCase):
+    """The slot addresses are written down in the HAL, the linker script and the build."""
+
+    RADIO_STACK = 0x080D7000
+
+    def setUp(self):
+        text = (ROOT / "targets/f7/furi_hal/furi_hal_flash_i.h").read_text()
+        self.hal = {
+            name: int(value, 16)
+            for name, value in re.findall(
+                r"#define FURI_HAL_FLASH_MODULE_SLOT_(\w+)\s+\((0x\w+)U\)", text
+            )
+        }
+
+    def test_areas_are_pages_in_a_row_below_the_radio_stack(self):
+        hal = self.hal
+        self.assertEqual(
+            hal["MAIN_START"] + hal["MAIN_SIZE"],
+            hal["SMALL_START"],
+        )
+        self.assertEqual(hal["SMALL_START"] + hal["SMALL_SIZE"], hal["JOURNAL"])
+        self.assertEqual(hal["JOURNAL"] + 4096, self.RADIO_STACK)
+        self.assertTrue(all(value % 4096 == 0 for value in hal.values()))
+
+    def test_firmware_linker_script(self):
+        text = (ROOT / "targets/f7/stm32wb55xx_flash.ld").read_text()
+        symbols = dict(re.findall(r"__module_slot_(\w+)__\s*= (0x\w+);", text))
+        self.assertEqual(int(symbols["start"], 16), self.hal["MAIN_START"])
+        self.assertEqual(int(symbols["small_start"], 16), self.hal["SMALL_START"])
+        self.assertEqual(int(symbols["end"], 16), self.hal["JOURNAL"])
+
+    def test_build(self):
+        text = (ROOT / "firmware.scons").read_text()
+        for slot, ram_offset in (("main", 0), ("small", 64)):
+            values = dict(
+                re.findall(
+                    r'(SLOT_\w+)="(\w+)"',
+                    re.search(rf"slot_{slot} = dict\((.*?)\)", text, re.DOTALL)[1],
+                )
+            )
+            name = slot.upper()
+            self.assertEqual(int(values["SLOT_ORIGIN"], 16), self.hal[f"{name}_START"])
+            self.assertEqual(int(values["SLOT_LENGTH"], 16), self.hal[f"{name}_SIZE"])
+            self.assertEqual(int(values["SLOT_RAM_OFFSET"]), ram_offset)
+
+    def test_library_ids(self):
+        text = (ROOT / "firmware.scons").read_text()
+        modules = re.search(r"SLOT_MODULES=\{(.*?)\}", text, re.DOTALL)[1]
+        header = (
+            ROOT / "lib/flipper_application/module_slots/module_slot_i.h"
+        ).read_text()
+        ids = {
+            name.lower(): number
+            for name, number in re.findall(r"ModuleSlotId(\w+) = (\d+)", header)
+        }
+        for name, number in re.findall(r'"(\w+)": (\d+)', modules):
+            self.assertEqual(ids[name], number)
 
 
 class SyntheticAppAuditTests(unittest.TestCase):

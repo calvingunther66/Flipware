@@ -529,6 +529,20 @@ class TestFbtExtappsCaching(unittest.TestCase):
         builder._configure_deps_and_aliases(artifacts)
         return app_env, artifacts, sdk_node
 
+    def test_two_libraries_of_one_module_slot_are_refused(self):
+        symbols = {"a": {"nfc"}, "b": {"subghz"}, "c": {"lfrfid"}}
+        main, small = {"SLOT_ORIGIN": "0x1"}, {"SLOT_ORIGIN": "0x2"}
+        env = {
+            "SLOT_MODULES": {"lfrfid": 1, "nfc": 2, "subghz": 3},
+            "SLOT_LAYOUT": {"lfrfid": small, "nfc": main, "subghz": main},
+            "SDK_DEFINITION": mock.Mock(abspath="/x/targets/f7/api_symbols.csv"),
+        }
+        with mock.patch.object(fbt_extapps, "_get_slot_symbols", return_value=symbols):
+            fbt_extapps._check_slot_libraries({"a", "c", "other"}, "app.fap", env)
+            fbt_extapps._check_slot_libraries({"a", "b"}, "app.fap", {})
+            with self.assertRaisesRegex(Exception, "nfc and subghz.*SLOT_EMBED_LIBS"):
+                fbt_extapps._check_slot_libraries({"a", "b"}, "app.fap", env)
+
     def test_configure_deps_and_aliases_explicit_deps_and_force(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             # Non-NFC app without FORCE: no AlwaysBuild, deps = [SDK_DEFINITION, Value(True)]

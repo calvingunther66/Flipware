@@ -173,6 +173,13 @@ static void* js_dlsym(void* handle, const char* name) {
         return NULL;
     }
 
+    // NFC, Sub-GHz and RFID library code sits in flash that is reused for other libraries.
+    // Only a loaded module keeps it in place, a bare address does not.
+    if(addr >= (Elf32_Addr)furi_hal_flash_get_free_end_address() && addr < SRAM_BASE) {
+        FURI_LOG_E(TAG, "FFI: \"%s\" is only available to modules", name);
+        return NULL;
+    }
+
     return (void*)addr;
 }
 
