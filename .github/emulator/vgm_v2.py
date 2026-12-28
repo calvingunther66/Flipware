@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Check coprocessor protocol v2 in FlipperEmu.
 
-    vgm_v2.py FIRMWARE.tgz          the check, exit status 0 = pass
+    vgm_v2.py FIRMWARE.tgz [APP.fap ...]
+                                    the check, exit status 0 = pass. The apps are
+                                    put on the card, for a package without them
     vgm_v2.py module -d DEV vgm ... FlipperEmu's `vgm` command, as a v2 module
 
 FlipperEmu's own Video Game Module (scripts/fe_vgm.py) is a version 1 module:
@@ -152,6 +154,77 @@ class Bus:
         return out
 
 
+class Computer:
+    """What is on the module's own USB-C port: task 3 types on it. Its Num Lock is
+    on. Tells what it was given a line at a time."""
+
+    SIZES = {1: 2, 2: 2, 4: 2, 5: 2, 6: 1, 7: 2, 8: 0, 9: 2, 10: 0, 11: 0}
+    SHIFTED = dict(zip("1234567890-=,./", "!@#$%^&*()_+<>?", strict=True))
+
+    def __init__(self, log):
+        self.log = log
+        self.held = set()
+        self.text = ""
+        self.moved = [0, 0]
+
+    def say(self):
+        if self.text:
+            self.log(f"typed: {self.text}")
+        self.text = ""
+
+    def key(self, usage):
+        shift = 0xE1 in self.held
+        control = {0xE0: "ctrl", 0xE2: "alt", 0xE3: "gui"}
+        mods = [name for code, name in control.items() if code in self.held]
+        if 4 <= usage < 30:
+            char = chr(ord("a") + usage - 4)
+            char = char.upper() if shift else char
+        elif usage in range(30, 57):
+            char = "1234567890\n\x1b\b\t -=[]\\#;'`,./"[usage - 30]
+            char = self.SHIFTED.get(char, char) if shift else char
+        else:
+            char = f"<{usage:x}>"
+        if mods:
+            self.say()
+            self.log(f"keys: {'+'.join(mods)}+{char}")
+        elif char == "\n":
+            self.say()
+        else:
+            self.text += char
+
+    def run(self, data):
+        good, leds = True, b""
+        while data:
+            kind, size = data[0], int.from_bytes(data[1:3], "little")
+            payload, data = data[3 : 3 + size], data[3 + size :]
+            if self.SIZES.get(kind, size) != size:
+                good = False
+            elif kind == 1:
+                usage = int.from_bytes(payload, "little")
+                self.held.add(usage)
+                if usage > 0xFF:
+                    good = False
+                elif not 0xE0 <= usage < 0xE8:
+                    self.key(usage)
+            elif kind == 2:
+                self.held.discard(int.from_bytes(payload, "little"))
+            elif kind == 4:
+                step = [b - 256 if b > 127 else b for b in payload]
+                self.moved = [a + b for a, b in zip(self.moved, step, strict=True)]
+                self.log(f"pointer: {step[0]} {step[1]}, now {self.moved}")
+            elif kind == 5:
+                self.log(f"mouse button {payload[0]}: {'down' if payload[1] else 'up'}")
+            elif kind == 7:
+                self.log(f"media key: {int.from_bytes(payload, 'little'):x}")
+            elif kind == 8:
+                if self.held:
+                    self.log(f"still held: {sorted(self.held)}")
+                self.held.clear()
+            elif kind == 11:
+                leds = b"\1"
+        return bytes([0 if good else 1]) + leds
+
+
 def make_module():
     """fe_vgm with a version 2 Vgm and Jobs in it."""
     import fe_vgm as v
@@ -195,6 +268,8 @@ def make_module():
 
     class JobsV2(v.Jobs):
         def run(self, task, data):
+            if task == TASK_HID:
+                return False, self.breakout.computer.run(data)
             if task != TASK_BUS:
                 return super().run(task, data)
             result = self.breakout.bus.run(data)
@@ -204,6 +279,7 @@ def make_module():
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
             self.jobs.breakout.log = self.jobs.breakout.bus.log = self.log
+            self.jobs.breakout.computer = Computer(self.log)
             self.held = 0  # chunks of a job that are not confirmed yet
             self.most_held = 0
             self.result_window = {}
@@ -382,7 +458,29 @@ def module(argv):
     runpy.run_path(sys.argv[0], run_name="__main__")
 
 
-def checks(firmware):
+def pointer(out):
+    """Where the computer's pointer is"""
+    moves = re.findall(r"now \[(-?\d+), (-?\d+)\]", out)
+    return [int(n) for n in moves[-1]] if moves else [0, 0]
+
+
+BAD_KB_SCRIPT = """ID 1234:5678 Some:Thing
+STRING Hello, VGM! 50%
+ENTER
+CTRL a
+MOUSEMOVE 10 -5
+MEDIA PLAY
+ALTCHAR 0065
+STRINGLN  is what ALT codes give
+"""
+BAD_KB_SETTINGS = """Filetype: Flipper BadUSB Settings File
+Version: 1
+layout: /ext/badusb/assets/layouts/en-US.kl
+interface: 2
+"""
+
+
+def checks(firmware, apps):
     import check_limit
     import vgm_check as base
     from fe_cli import FlipperCli, usb_endpoint
@@ -406,7 +504,8 @@ def checks(firmware):
     tmp = pathlib.Path(tempfile.mkdtemp())
     vgm = None
     try:
-        check("the device starts", bench.start(first=True))
+        imu = ("--spi", "imu@7")
+        check("the device starts", bench.start(first=True, more=imu))
         _, out = bench.fe("cli", "vgm info")
         check("`vgm info` says that there is no module", "not attached" in out, out)
 
@@ -578,6 +677,71 @@ def checks(firmware):
         press("closed", "back", "back", "back", "back")
         base.wait_for(lambda: vgm.out.count("hello confirmed") > hellos + 1, 20)
 
+        # Bad KB types on the module's port, and the CLI goes on beside it
+        (tmp / "vgm.txt").write_text(BAD_KB_SCRIPT)
+        (tmp / "settings").write_text(BAD_KB_SETTINGS)
+        bench.fe("push", tmp / "vgm.txt", "/ext/badusb/vgm.txt")
+        bench.fe("push", tmp / "settings", "/ext/badusb/.badkb.settings")
+        bench.fe("cli", 'loader open "Bad KB" /ext/badusb/vgm.txt')
+        time.sleep(1)
+        press("bad-kb", "ok")
+        _, out = bench.fe("cli", "loader info")
+        check(
+            "Bad KB runs, and the CLI answers meanwhile",
+            "Bad KB" in out,
+            out,
+        )
+        check(
+            "Bad KB: text, a shortcut, the mouse, a media key and an ALT code",
+            vgm.said("is what ALT codes give", 20)
+            and "typed: Hello, VGM! 50%" in vgm.out
+            and "keys: ctrl+a" in vgm.out
+            and "pointer: 10 -5" in vgm.out
+            and "media key: b0" in vgm.out
+            and "keys: alt+<62>" in vgm.out
+            and "<53>" not in vgm.out  # Num Lock is on, and stays on
+            and "still held" not in vgm.out,
+            vgm.out[-6000:],
+        )
+        press("bad-kb-done", "back", "back", "back")
+
+        # The remote, with the module's motion sensor
+        for app in apps:
+            bench.fe("push", app, "/ext/apps/GPIO/VGM/")
+        bench.fe("cli", "loader open /ext/apps/GPIO/VGM/hid_vgm.fap")
+        time.sleep(2)
+        press("remote", *["down"] * 8)
+        press("air-mouse", "ok")
+        time.sleep(2)
+        before = vgm.out.count("pointer:")
+        press("air-mouse-active", "ok")
+        check(
+            "remote: a click",
+            vgm.said("mouse button 0: down", 5) and vgm.said("mouse button 0: up", 5),
+            vgm.out[-3000:],
+        )
+        check(
+            "air mouse: still while it isn't moved", before == vgm.out.count("pointer:")
+        )
+        for name, motion, good in (
+            (
+                "a turn to the right",
+                "gyro-z=-40000",
+                lambda x, y: x > 50 and abs(y) < 5,
+            ),
+            ("a nod down", "gyro-y=40000", lambda x, y: abs(x) < 5 and y > 50),
+        ):
+            start = pointer(vgm.out)
+            bench.fe("vgm", "--imu", motion)
+            time.sleep(0.5)
+            bench.fe("vgm", "--imu", motion.split("=")[0] + "=0")
+            time.sleep(0.3)
+            end = pointer(vgm.out)
+            step = [b - a for a, b in zip(start, end, strict=True)]
+            check(f"air mouse: {name} moves the pointer", good(*step), str(step))
+        bench.fe("press", "--hold", "1000", "back")
+        press("remote-closed", "back", "back")
+
         # The same from a script
         (tmp / "vgm.js").write_text(SCRIPT)
         bench.fe("push", tmp / "vgm.js", "/ext/vgm.js")
@@ -610,6 +774,7 @@ def checks(firmware):
     finally:
         if vgm:
             vgm.stop()
+            (bench.dir / "vgm-module.log").write_text(vgm.out)
         bench.stop()
     failed = [label for label, ok in results if not ok]
     print(f"{len(results) - len(failed)}/{len(results)} passed")
@@ -619,7 +784,7 @@ def checks(firmware):
 if __name__ == "__main__":
     if len(sys.argv) > 2 and sys.argv[1] == "module":
         module(sys.argv[2:])
-    elif len(sys.argv) == 2:
-        sys.exit(checks(sys.argv[1]))
+    elif len(sys.argv) > 1:
+        sys.exit(checks(sys.argv[1], sys.argv[2:]))
     else:
         sys.exit(__doc__)

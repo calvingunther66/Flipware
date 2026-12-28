@@ -330,7 +330,8 @@ static bool ducky_script_preload(BadUsbScript* bad_usb, File* script_file) {
         bad_usb->st.line_nb++;
     }
 
-    if(bad_usb->load_id_cfg) {
+    // The module's port has an ID of its own, so an ID says nothing about using it or not
+    if(bad_usb->load_id_cfg && *bad_usb->interface != BadUsbHidInterfaceVgm) {
         const char* line_tmp = furi_string_get_cstr(bad_usb->line);
         BadUsbHidInterface interface = *bad_usb->interface;
         // Look for ID/BLE_ID/BT_ID command on first line

@@ -13,6 +13,7 @@
 #include <gui/view_dispatcher.h>
 #include <gui/scene_manager.h>
 #include <notification/notification.h>
+#include <coproc/coproc.h>
 #include <storage/storage.h>
 
 #include <gui/modules/submenu.h>
@@ -24,6 +25,7 @@
 #include "views/hid_numpad.h"
 #include "views/hid_media.h"
 #include "views/hid_mouse.h"
+#include "views/hid_air_mouse.h"
 #include "views/hid_mouse_clicker.h"
 #include "views/hid_mouse_jiggler.h"
 #include "views/hid_mouse_jiggler_stealth.h"
@@ -35,12 +37,25 @@
 
 #define HID_BT_KEYS_STORAGE_NAME ".bt_hid.keys"
 
+// Whether a computer is there. Over USB, the one that has the CLI is.
+#if defined(HID_TRANSPORT_BLE)
+#define HID_SHOWS_CONNECTION
+#define HID_ICON_CONNECTED    I_Ble_connected_15x15
+#define HID_ICON_DISCONNECTED I_Ble_disconnected_15x15
+#elif defined(HID_TRANSPORT_VGM)
+#define HID_SHOWS_CONNECTION
+#define HID_ICON_CONNECTED    I_Vgm_connected_15x15
+#define HID_ICON_DISCONNECTED I_Vgm_disconnected_15x15
+#endif
+
 typedef struct Hid Hid;
 
 struct Hid {
     FuriHalBleProfileBase* ble_hid_profile;
     BleProfileHidExtParams ble_hid_cfg;
     Bt* bt;
+    Coproc* coproc; // For the transport through the Video Game Module
+    bool vgm_connected;
     Gui* gui;
     NotificationApp* notifications;
     ViewDispatcher* view_dispatcher;
@@ -54,6 +69,7 @@ struct Hid {
     HidNumpad* hid_numpad;
     HidMedia* hid_media;
     HidMouse* hid_mouse;
+    HidAirMouse* hid_air_mouse;
     HidMouseClicker* hid_mouse_clicker;
     HidMouseJiggler* hid_mouse_jiggler;
     HidMouseJigglerStealth* hid_mouse_jiggler_stealth;

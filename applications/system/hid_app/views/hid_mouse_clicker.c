@@ -47,11 +47,11 @@ static void hid_mouse_clicker_draw_callback(Canvas* canvas, void* context) {
     HidMouseClickerModel* model = context;
 
     // Header
-#ifdef HID_TRANSPORT_BLE
+#ifdef HID_SHOWS_CONNECTION
     if(model->connected) {
-        canvas_draw_icon(canvas, 0, 0, &I_Ble_connected_15x15);
+        canvas_draw_icon(canvas, 0, 0, &HID_ICON_CONNECTED);
     } else {
-        canvas_draw_icon(canvas, 0, 0, &I_Ble_disconnected_15x15);
+        canvas_draw_icon(canvas, 0, 0, &HID_ICON_DISCONNECTED);
     }
 #endif
 

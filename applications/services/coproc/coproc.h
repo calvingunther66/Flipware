@@ -161,7 +161,7 @@ typedef enum {
  *
  * Input: records of [u8 CoprocHidCmd][u16 payload length LE][payload]. Output:
  * one byte, 0 if a computer has taken all of it. Records of an unknown type
- * are skipped.
+ * are skipped. coproc_hid.h has functions that make these.
  *
  * Keep in sync with app/coproc_hid.h in the VGM firmware.
  */
@@ -175,6 +175,8 @@ typedef enum {
     CoprocHidCmdReleaseAll = 0x08, /**< none */
     CoprocHidCmdConsumerRelease = 0x09, /**< u16 HID consumer usage */
     CoprocHidCmdStatus = 0x0A, /**< none; fails the job if no computer is attached */
+    CoprocHidCmdLeds =
+        0x0B, /**< none; adds a byte to the output: bit 0 Num, 1 Caps, 2 Scroll Lock */
 } CoprocHidCmd;
 
 /**
