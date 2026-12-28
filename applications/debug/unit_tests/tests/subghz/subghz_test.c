@@ -1058,7 +1058,10 @@ static SubGhzTestPluginSet* subghz_test_plugin_set_alloc(void) {
 
     size_t count = subghz_protocol_registry_count(&subghz_protocol_registry);
     const SubGhzProtocolPlugin* plugins[SUBGHZ_TEST_PLUGIN_COUNT] = {0};
-    for(size_t i = 0; i < SUBGHZ_TEST_PLUGIN_COUNT; i++) {
+    // The library in the module slot has them all, then there is nothing to load
+    const bool built_in =
+        subghz_protocol_registry_get_by_name(&subghz_protocol_registry, "Bresser-3CH") != NULL;
+    for(size_t i = 0; i < SUBGHZ_TEST_PLUGIN_COUNT && !built_in; i++) {
         plugins[i] = subghz_test_bundle_load(&set->managers[i], subghz_test_plugin_files[i]);
         if(plugins[i]) count += plugins[i]->count;
     }
@@ -1090,7 +1093,7 @@ static void subghz_test_plugin_set_free(SubGhzTestPluginSet* set) {
     subghz_receiver_free(set->receiver);
     subghz_environment_free(set->environment);
     for(size_t i = 0; i < SUBGHZ_TEST_PLUGIN_COUNT; i++) {
-        plugin_manager_free(set->managers[i]);
+        if(set->managers[i]) plugin_manager_free(set->managers[i]);
     }
     free(set->items);
     free(set);

@@ -118,6 +118,13 @@ class SlotLayoutTests(unittest.TestCase):
             self.assertEqual(int(values["SLOT_LENGTH"], 16), self.hal[f"{name}_SIZE"])
             self.assertEqual(int(values["SLOT_RAM_OFFSET"]), ram_offset)
 
+    def test_emulator_check(self):
+        text = (ROOT / ".github/emulator/slots_check.py").read_text()
+        found = dict(re.findall(r"^(\w+) = (0x\w+) - FLASH$", text, re.MULTILINE))
+        self.assertEqual(int(found["MAIN_SLOT"], 16), self.hal["MAIN_START"])
+        self.assertEqual(int(found["SMALL_SLOT"], 16), self.hal["SMALL_START"])
+        self.assertEqual(int(found["JOURNAL"], 16), self.hal["JOURNAL"])
+
     def test_library_ids(self):
         text = (ROOT / "firmware.scons").read_text()
         modules = re.search(r"SLOT_MODULES=\{(.*?)\}", text, re.DOTALL)[1]
@@ -175,6 +182,37 @@ class SyntheticAppAuditTests(unittest.TestCase):
             self.assertEqual(
                 report["multi_library_apps"][0]["groups"], ["nfc", "subghz"]
             )
+
+
+class SlotRegistryTests(unittest.TestCase):
+    """slot_registry.c must list what lib/subghz and the plugin bundles have, in order"""
+
+    SUBGHZ = ROOT / "applications/main/subghz"
+
+    @staticmethod
+    def protocols(text, start):
+        return re.findall(r"&(\w+)", text[text.index(start) :])
+
+    def test_slot_registry_has_every_protocol_once_and_in_order(self):
+        table = (self.SUBGHZ / "helpers/subghz_plugins_table.c").read_text()
+        table = table[table.index("subghz_plugin_bundles[]") :]
+        bundles = re.findall(r'^    \{"(\w+)",', table, re.MULTILINE)
+        plugins = {
+            path.name.removesuffix("_plugin.c"): path
+            for path in self.SUBGHZ.glob("plugins/*/*_plugin.c")
+        }
+        self.assertEqual(set(bundles), set(plugins))
+
+        items = "subghz_protocol_registry_items[]"
+        library = ROOT / "lib/subghz/protocols/protocol_items.c"
+        expected = self.protocols(library.read_text(), items)
+        for bundle in bundles:
+            expected += self.protocols(
+                plugins[bundle].read_text(), "SUBGHZ_PROTOCOL_PLUGIN_DEFINE("
+            )
+        self.assertEqual(len(expected), len(set(expected)))
+        registry = (self.SUBGHZ / "plugins/slot_registry.c").read_text()
+        self.assertEqual(self.protocols(registry, items), expected)
 
 
 if __name__ == "__main__":

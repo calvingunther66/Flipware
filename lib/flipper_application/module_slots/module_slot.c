@@ -144,7 +144,7 @@ static struct {
     uint32_t fw_build_id;
 } module_slot;
 
-static void module_slot_lock(void) {
+void module_slot_init(void) {
     if(!module_slot.mutex) {
         FuriMutex* candidate = furi_mutex_alloc(FuriMutexTypeNormal);
         furi_kernel_lock();
@@ -157,6 +157,10 @@ static void module_slot_lock(void) {
             furi_mutex_free(candidate);
         }
     }
+}
+
+static void module_slot_lock(void) {
+    module_slot_init();
     furi_check(furi_mutex_acquire(module_slot.mutex, FuriWaitForever) == FuriStatusOk);
 }
 

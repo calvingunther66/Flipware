@@ -119,7 +119,8 @@ const char* subghz_environment_get_protocol_name_registry(SubGhzEnvironment* ins
  * Missing plugin directories or bundles that do not fit within a safe heap reserve are
  * skipped gracefully; the built-in registry stays attached if no plugins load.
  * @param instance Pointer to a SubGhzEnvironment instance
- * @return true if at least one plugin bundle was loaded
+ * @return true if at least one plugin bundle was loaded, or if the firmware has the protocols of
+ *         all of them
  */
 bool subghz_environment_load_plugins(SubGhzEnvironment* instance);
 

@@ -57,9 +57,12 @@ tag with no section of its own fails the release job.
 - Build: `./fbt updater_package fap_dist` no longer fails at random with `debug_elf/..._d.elf: No such file or directory`, and no longer drops apps from `dist/` (#518)
 - Mac sign-in tool: a timed unlock grant now lasts its full time instead of stopping after about 10 minutes; run `flipware-auth enroll-grant` once first (#213)
 - Bluetooth: fixed a pairing reboot ("MPU fault, possibly stack overflow") caused by LTO inlining STM32WPAN HCI command buffers into the BLE event handler and low stack headroom in the BT service (#178)
+- NFC: closing the first app that needs a flash slot no longer leaves a small block in the middle of the heap, which split the free memory for the next app (#694)
+- Unit tests: the NFC tests load again, four functions they use were missing from the table of the test firmware (#694)
 - Sub-GHz: `subghz decode_raw` on the USB CLI no longer reboots the Flipper with "out of memory" (#214)
 
 ### Updated
+- Sub-GHz: all 72 protocols from the SD card bundles now run from flash together with the Sub-GHz library, so Read has every decoder for the current modulation at once and their code takes no RAM (#694)
 - Sub-GHz: the Sub-GHz library is now loaded into internal flash when it is first needed and shares that place with NFC, which frees about 61 KB of flash. Going from an NFC app to a Sub-GHz app or back shows a short loading screen (#691)
 - Sub-GHz: the app and its bundles are built without long calls, which leaves about 4 KB more RAM while the app is open (#687)
 - Build: every pull request now runs two more emulator checks, `ram` (free heap in the big apps and Sub-GHz Read with a phone connected) and `subghz` (Read decodes recorded remotes and sends one back) (#687)

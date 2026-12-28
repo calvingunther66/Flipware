@@ -17,6 +17,10 @@ static constexpr auto unit_tests_api_table = sort(create_array_t<sym_entry>(
     API_METHOD(resource_manifest_reader_previous, ResourceManifestEntry*, (ResourceManifestReader*)),
     /* In a module slot: list these, and those of Sub-GHz below, in SLOT_TEST_SYMBOLS in firmware.scons too */
     API_SLOT_SYMBOL(slix_process_iso15693_3_error, ModuleSlotIdNfc),
+    API_SLOT_SYMBOL(mf_classic_nested_dict_batch_add_nonce, ModuleSlotIdNfc),
+    API_SLOT_SYMBOL(mf_classic_nested_dict_batch_free, ModuleSlotIdNfc),
+    API_SLOT_SYMBOL(mf_classic_nested_dict_batch_init, ModuleSlotIdNfc),
+    API_SLOT_SYMBOL(mf_classic_poller_search_dicts_for_nonce_batch, ModuleSlotIdNfc),
     API_SLOT_SYMBOL(mf_classic_poller_search_dicts_for_nonce_key, ModuleSlotIdNfc),
     API_SLOT_SYMBOL(texkom_decode_intervals, ModuleSlotIdNfc),
     API_SLOT_SYMBOL(texkom_update_crc, ModuleSlotIdNfc),

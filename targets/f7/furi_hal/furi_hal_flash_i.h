@@ -12,8 +12,8 @@ extern "C" {
  * firmware.scons and with stm32wb55xx_flash.ld (tests/host/module_slots checks that). */
 
 /** NFC or Sub-GHz */
-#define FURI_HAL_FLASH_MODULE_SLOT_MAIN_START  (0x080AC000U)
-#define FURI_HAL_FLASH_MODULE_SLOT_MAIN_SIZE   (0x20000U)
+#define FURI_HAL_FLASH_MODULE_SLOT_MAIN_START  (0x080A7000U)
+#define FURI_HAL_FLASH_MODULE_SLOT_MAIN_SIZE   (0x25000U)
 /** 125 kHz RFID */
 #define FURI_HAL_FLASH_MODULE_SLOT_SMALL_START (0x080CC000U)
 #define FURI_HAL_FLASH_MODULE_SLOT_SMALL_SIZE  (0xA000U)

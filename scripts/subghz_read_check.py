@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Headless FlipperEmu check: does Sub-GHz Read decode the remotes it should?
 
-The unit tests decode the same captures, but with every decoder loaded and no
-app around them. In the app the decoders are plugins that are loaded while
-there is memory, so a decoder can be fine and still not be there. This boots
-the firmware, opens Sub-GHz > Read on a few bands and modulations, puts the
-unit tests' raw captures on the air one after the other, and looks for the
-protocol's name in the firmware's log.
+The unit tests decode the same captures, but with no app around them. The app
+filters signals and takes them from the radio while the screen, the SD card
+and the other decoders are busy too. This boots the firmware, opens Sub-GHz >
+Read on a few bands and modulations, puts the unit tests' raw captures on the
+air one after the other, and looks for the protocol's name in the firmware's
+log.
 
   FLIPPEREMU_HOME=... scripts/subghz_read_check.py flipper-z-f7-update-*.tgz
 """
@@ -97,19 +97,17 @@ FM_433 = {
     "ansonic": "Ansonic",
 }
 
-# Name, frequency, preset index, captures that must decode, captures that are only reported and
-# only with --all: their decoders are loaded last, so not when memory is short
+# Name, frequency, preset index, captures that must decode
 SESSIONS = (
     (
         "AM650 433.92",
         433920000,
         1,
-        {**FIRMWARE_433, **REMOTES_433},
-        {**MORE_REMOTES_433, **WEATHER},
+        {**FIRMWARE_433, **REMOTES_433, **MORE_REMOTES_433, **WEATHER},
     ),
-    ("AM650 315.00", 315000000, 1, REMOTES_315, {}),
-    ("FM238 868.35", 868350000, 2, FM_868, {}),
-    ("FM238 433.92", 433920000, 2, FM_433, {}),
+    ("AM650 315.00", 315000000, 1, REMOTES_315),
+    ("FM238 868.35", 868350000, 2, FM_868),
+    ("FM238 433.92", 433920000, 2, FM_433),
 )
 
 # A capture is played in pieces of this many durations until it is decoded
@@ -215,9 +213,6 @@ def main():
     ap.add_argument("firmware", help="flipper-z-f7-update-*.tgz")
     ap.add_argument("--timeout", type=float, default=180.0, help="boot timeout, s")
     ap.add_argument("--only", help="run the sessions whose name contains this")
-    ap.add_argument(
-        "--all", action="store_true", help="also play what may be left out (slow)"
-    )
     ap.add_argument("--keep", action="store_true", help="keep the emulated device")
     args = ap.parse_args()
     if hasattr(sys.stdout, "reconfigure"):
@@ -251,7 +246,7 @@ def main():
         time.sleep(0.5)
         session = Session(bench, mon, cli)
 
-        for name, frequency, preset, required, extra in SESSIONS:
+        for name, frequency, preset, captures in SESSIONS:
             if args.only and args.only not in name:
                 continue
             print(f"{name}:")
@@ -260,22 +255,17 @@ def main():
             session.open_read()
             print(f"  [RAM] Read: {session.free_heap()} bytes of heap free")
             if name == SESSIONS[0][0]:
-                # Receiving has the decoders without their encoders, so this loads the whole
-                # plugin, and receiving has to work again after it
+                # Sending stops the receiver, which has to work again after it
                 decoded = session.decodes("came", "CAME", frequency)
                 sent = session.send_selected()
                 again = session.decodes("nice_flo", "Nice FLO", frequency)
                 check("receive, send that, receive again", decoded and sent and again)
             missed = []
-            captures = {**required, **extra} if args.all else required
             for capture, protocol in captures.items():
-                took = session.decodes(capture, protocol, frequency)
-                if capture not in required:
-                    print(f"  {'yes ' if took else 'no  '}  {protocol} (not required)")
-                elif took is None:
+                if session.decodes(capture, protocol, frequency) is None:
                     missed.append(protocol)
             check(
-                f"{name}: {len(required)} remotes decode",
+                f"{name}: {len(captures)} remotes decode",
                 not missed,
                 f"missed {', '.join(missed)}" if missed else "",
             )

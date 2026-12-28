@@ -218,6 +218,12 @@ bool subghz_environment_load_plugins(SubGhzEnvironment* instance) {
     subghz_environment_unload_plugins(instance);
     instance->protocol_registry = &subghz_protocol_registry;
 
+    // Princeton is in a bundle. The library in the module slot has those of every bundle, see
+    // applications/main/subghz/plugins/slot_registry.c
+    if(subghz_protocol_registry_get_by_name(&subghz_protocol_registry, "Princeton")) {
+        return true;
+    }
+
     Storage* storage = furi_record_open(RECORD_STORAGE);
     char** names = NULL;
     size_t name_count = subghz_environment_scan_plugin_dir(storage, &names);

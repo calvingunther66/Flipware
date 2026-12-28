@@ -182,7 +182,7 @@ if env["IS_BASE_FIRMWARE"]:
         # Start and size of the slot that each one runs from, and its part of
         # module_slot_ram. Same as in furi_hal_flash_i.h
         slot_main = dict(
-            SLOT_ORIGIN="0x080AC000", SLOT_LENGTH="0x20000", SLOT_RAM_OFFSET="0"
+            SLOT_ORIGIN="0x080A7000", SLOT_LENGTH="0x25000", SLOT_RAM_OFFSET="0"
         )
         slot_small = dict(
             SLOT_ORIGIN="0x080CC000", SLOT_LENGTH="0xA000", SLOT_RAM_OFFSET="64"
@@ -198,11 +198,25 @@ if env["IS_BASE_FIRMWARE"]:
                 "ulc_relay": ["subghz"],
             }
         )
+        # More source files for a library in a slot: their folder, then patterns. In flash
+        # the Sub-GHz plugins take no RAM.
+        fwenv.Replace(
+            SLOT_EXTRA_SOURCES={
+                "subghz": (
+                    "applications/main/subghz/plugins",
+                    ["*.c", "!*_plugin.c"],
+                )
+            }
+        )
         if env.subst("$FIRMWARE_APP_SET").startswith("unit_tests"):
             # Internal functions that unit_test_api_table_i.h gives to the tests
             fwenv.Replace(
                 SLOT_TEST_SYMBOLS={
                     "nfc": [
+                        "mf_classic_nested_dict_batch_add_nonce",
+                        "mf_classic_nested_dict_batch_free",
+                        "mf_classic_nested_dict_batch_init",
+                        "mf_classic_poller_search_dicts_for_nonce_batch",
                         "mf_classic_poller_search_dicts_for_nonce_key",
                         "slix_process_iso15693_3_error",
                         "texkom_decode_intervals",
@@ -287,10 +301,21 @@ slot_externs = []
 if env["IS_BASE_FIRMWARE"]:
     for slot_name in fwenv.get("SLOT_MODULES", {}):
         slot_lib = fwenv["LIB_DIST_DIR"].File(f"lib{slot_name}.a")
-        slot_libs[slot_name] = slot_lib
+        slot_libs[slot_name] = [slot_lib]
         slot_externs += fwenv.SlotExterns(
             "${BUILD_DIR}/" + f"{slot_name}_externs.ld", slot_lib
         )
+        if extra := fwenv.get("SLOT_EXTRA_SOURCES", {}).get(slot_name):
+            folder, patterns = extra
+            # Before the library, so that a symbol that both define comes from here
+            extra_lib = fwenv.StaticLibrary(
+                "${BUILD_DIR}/slots/" + f"{slot_name}_extra",
+                fwenv.GatherSources(patterns, folder),
+            )
+            slot_libs[slot_name].insert(0, extra_lib)
+            slot_externs += fwenv.SlotExterns(
+                "${BUILD_DIR}/" + f"{slot_name}_extra_externs.ld", extra_lib
+            )
     fwenv.Append(LINKFLAGS=[f"-T{externs.path}" for externs in slot_externs])
 
 fwelf = fwenv["FW_ELF"] = fwenv.Program(
@@ -314,7 +339,7 @@ if env["IS_BASE_FIRMWARE"]:
         ]
         slot_ld = fwenv.File("#/targets/f7/module_slot.ld")
         slot_script = fwenv.File("${BUILD_SLOT_SCRIPT}")
-    for slot_name, slot_lib in slot_libs.items():
+    for slot_name, slot_archives in slot_libs.items():
         slot_path = "${BUILD_DIR}/slots/" + slot_name
         slot_id = fwenv["SLOT_MODULES"][slot_name]
         slot_meta_c = fwenv.SlotMeta(
@@ -327,7 +352,7 @@ if env["IS_BASE_FIRMWARE"]:
         slot_meta_obj = slot_env.Object(f"{slot_path}_slot_meta.o", slot_meta_c)
         slot_elf = slot_env.SlotLink(
             f"{slot_path}.slot.elf",
-            [slot_meta_obj, slot_lib, fwelf],
+            [slot_meta_obj, fwelf, *slot_archives],
             SLOT_LINKER_SCRIPT=slot_ld,
             SLOT_WRAP_FLAGS=slot_wrap_flags,
             **fwenv["SLOT_LAYOUT"][slot_name],
