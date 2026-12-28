@@ -29,6 +29,8 @@ static uint32_t g_flags = 0;
 static bool (*g_step)(ExpansionWorker* worker) = NULL;
 static ExpansionWorker* g_worker = NULL;
 static size_t g_free_block = 100000;
+static FuriThreadPriority g_priority;
+static void (*g_other_thread)(void) = NULL;
 
 FuriThread* furi_thread_alloc_ex(const char* n, uint32_t stack, FuriThreadCallback cb, void* ctx) {
     UNUSED(n);
@@ -49,7 +51,16 @@ bool furi_thread_join(FuriThread* thread) {
 }
 void furi_thread_set_priority(FuriThread* thread, FuriThreadPriority priority) {
     UNUSED(thread);
-    UNUSED(priority);
+    g_priority = priority;
+}
+void furi_thread_set_current_priority(FuriThreadPriority priority) {
+    g_priority = priority;
+}
+// What another thread does as soon as this one lets it run
+void furi_thread_yield(void) {
+    void (*other)(void) = g_other_thread;
+    g_other_thread = NULL;
+    if(other) other();
 }
 FuriThreadId furi_thread_get_id(FuriThread* thread) {
     return thread;
@@ -159,6 +170,10 @@ size_t furi_stream_buffer_receive(FuriStreamBuffer* buffer, void* data, size_t s
     return size;
 }
 
+static uint32_t g_tick = 0;
+uint32_t furi_get_tick(void) {
+    return g_tick;
+}
 uint32_t furi_ms_to_ticks(uint32_t ms) {
     return ms;
 }
@@ -446,7 +461,9 @@ static size_t expect_chunks(uint16_t job_id, size_t first, size_t size) {
         assert(chunk->flags & ExpansionFrameCoprocFlagRequest);
         assert(!(chunk->flags & ExpansionFrameCoprocFlagFirst) == (seq != 0));
         assert(!(chunk->flags & ExpansionFrameCoprocFlagLast) == (seq + 1 != total));
-        assert(chunk->flags >> EXPANSION_PROTOCOL_COPROC_WINDOW_SHIFT == 6);
+        assert(
+            chunk->flags >> EXPANSION_PROTOCOL_COPROC_WINDOW_SHIFT ==
+            EXPANSION_WORKER_COPROC_RX_WINDOW);
         assert(chunk->payload_len == MIN(size - offset, sizeof(chunk->payload)));
         assert(!memcmp(chunk->payload, g_input + offset, chunk->payload_len));
     }
@@ -456,8 +473,8 @@ static size_t expect_chunks(uint16_t job_id, size_t first, size_t size) {
 static bool script_window(ExpansionWorker* worker) {
     static size_t i, got;
     SCRIPT_BEGIN
-    // 20 chunks: 8, 8, 4
-    start_job(worker, 5, 20 * 56, 8);
+    // 20 chunks: 8, 8, 4, as more than 8 at once is too much for our own ring
+    start_job(worker, 5, 20 * 56, 200);
     YIELD;
     for(got = 0; got < 16; got += 8) {
         assert(expect_chunks(5, got, 20 * 56) == 8);
@@ -556,6 +573,11 @@ static bool script_cancel(ExpansionWorker* worker) {
     SCRIPT_END
 }
 
+static void rpc_thread(void) {
+    static uint8_t bytes[64];
+    g_rpc_send(g_worker, bytes, sizeof(bytes));
+}
+
 static bool script_rpc(ExpansionWorker* worker) {
     static const ExpansionFrame* frame;
     static uint8_t bytes[64];
@@ -593,6 +615,25 @@ static bool script_rpc(ExpansionWorker* worker) {
     YIELD;
     assert(worker->tx_semaphore->count == 1);
 
+    // RPC's thread that waits during a burst comes next, and not the next burst
+    start_job(worker, 6, 9 * 56, 8);
+    YIELD;
+    assert(expect_chunks(6, 0, 9 * 56) == 8);
+    for(size_t i = 0; i < 8; i++) {
+        module_status(ExpansionFrameErrorNone);
+    }
+    g_other_thread = rpc_thread;
+    YIELD;
+    frame = module_receive();
+    assert(frame && frame->header.type == ExpansionFrameTypeData);
+    assert(g_sent_seen == g_sent_count);
+    module_status(ExpansionFrameErrorNone);
+    YIELD;
+    assert(expect_chunks(6, 8, 9 * 56) == 1);
+    module_status(ExpansionFrameErrorNone);
+    YIELD;
+    assert(g_req.success && worker->tx_semaphore->count == 1);
+
     // A refused RPC frame still takes the link down
     g_rpc_send(worker, bytes, sizeof(bytes));
     module_status(ExpansionFrameErrorUnknown);
@@ -607,9 +648,10 @@ static bool script_receive(ExpansionWorker* worker) {
     // The biggest result, in bursts of as many chunks as the worker asks for
     for(seq = 0; seq < 74; seq++) {
         module_chunk(9, 1, 0, seq, 74, seq, seq == 73 ? 8 : 56);
-        if(seq % 6 == 5 || seq == 73) {
+        if(seq % EXPANSION_WORKER_COPROC_RX_WINDOW == EXPANSION_WORKER_COPROC_RX_WINDOW - 1 ||
+           seq == 73) {
             YIELD;
-            for(uint16_t i = 0; i <= seq % 6; i++) {
+            for(uint16_t i = 0; i <= seq % EXPANSION_WORKER_COPROC_RX_WINDOW; i++) {
                 module_expect_status(ExpansionFrameErrorNone);
             }
         }
@@ -668,6 +710,44 @@ static bool script_events(ExpansionWorker* worker) {
     SCRIPT_END
 }
 
+static bool script_priority(ExpansionWorker* worker) {
+    static const ExpansionFrame heartbeat = {.header.type = ExpansionFrameTypeHeartbeat};
+    SCRIPT_BEGIN
+    // The screen alone doesn't slow a busy app down
+    assert(g_priority == FuriThreadPriorityLow);
+    module_send(&heartbeat);
+    YIELD;
+    assert(g_priority == FuriThreadPriorityLow);
+
+    // With a job, a busy app doesn't take the link down
+    start_job(worker, 5, 10, 8);
+    YIELD;
+    assert(g_priority == FuriThreadPriorityNormal);
+    module_status(ExpansionFrameErrorNone);
+    YIELD;
+    g_tick += EXPANSION_WORKER_COPROC_PRIORITY_MS - 1;
+    module_send(&heartbeat);
+    YIELD;
+    assert(g_priority == FuriThreadPriorityNormal);
+    // The time counts from the last frame of a job or an event
+    module_chunk(5, 1, 0, 0, 1, 0, 1);
+    YIELD;
+    g_tick += EXPANSION_WORKER_COPROC_PRIORITY_MS - 1;
+    module_send(&heartbeat);
+    YIELD;
+    assert(g_priority == FuriThreadPriorityNormal);
+    g_tick++;
+    module_send(&heartbeat);
+    YIELD;
+    assert(g_priority == FuriThreadPriorityLow);
+
+    expansion_coproc_event_mask = 1 << 4;
+    module_chunk(6, 4, ExpansionFrameCoprocFlagRequest, 0, 1, 7, 6);
+    YIELD;
+    assert(g_priority == FuriThreadPriorityNormal);
+    SCRIPT_END
+}
+
 static bool script_link_lost(ExpansionWorker* worker) {
     SCRIPT_BEGIN
     start_job(worker, 5, 20 * 56, 8);
@@ -692,6 +772,7 @@ int main(void) {
     TEST(rpc, false);
     TEST(receive, true);
     TEST(events, true);
+    TEST(priority, true);
     TEST(link_lost, true);
     // The caller of a job that was cut off isn't left waiting
     assert(g_req.done->count == 1 && !g_req.success);

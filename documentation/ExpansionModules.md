@@ -178,7 +178,7 @@ When a stock VGM `0.1.0` connects (at `1,843,200` baud), it sends no `COPROC_TAS
 
 #### Windows (protocol v2)
 
-At 2 Mbaud a chunk takes 330 µs to send, and waiting for a `STATUS` after each one doubles that. With a window, up to that many chunks are sent before the first of them is confirmed. The Flipper uses the window of the module's hello for jobs, and tells the module in each job (bits 4..7 of `flags`) how much of the result it takes. A side that knows of no window sends one chunk at a time.
+At 2 Mbaud a chunk takes 330 µs to send, and waiting for a `STATUS` after each one doubles that. With a window, up to that many chunks are sent before the first of them is confirmed. The Flipper uses the window of the module's hello for jobs, and tells the module in each job (bits 4..7 of `flags`) how much of the result it takes: 3 chunks, so that all that can be on its way at once fits the 256 bytes that the UART collects by itself. A side that knows of no window sends one chunk at a time.
 
 A coprocessor chunk and a `DATA` frame of the same sender are never unconfirmed at the same time, so that it is clear what a `STATUS` belongs to.
 
