@@ -113,7 +113,7 @@ static void show_data(VgmBench* app, VariableItem* item) {
     } else {
         size_t used = 0;
         text[0] = '\0';
-        for(uint8_t i = 0; i < MIN(message->size, 3); i++) {
+        for(uint8_t i = 0; i < 3 && i < message->size; i++) {
             used += snprintf(text + used, sizeof(text) - used, "%02X ", message->data[i]);
         }
         if(message->size > 3) strlcat(text, "...", sizeof(text));
