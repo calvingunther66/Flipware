@@ -971,9 +971,11 @@ test("/apps/ detects outdated .fap binaries, filters by Installed/Updates, and u
     document.body,
     "focus must not fall to document.body after row removal",
   );
-  assert.match(
-    document.getElementById("a11y-announce-polite").textContent,
-    /NFC Magic uninstalled/i,
+  // The announcer clears its region first and writes a moment after the row is gone
+  await until(
+    () =>
+      /NFC Magic uninstalled/i.test(document.getElementById("a11y-announce-polite").textContent),
+    "uninstall announced",
   );
 
   // Switch back to All -> NFC Magic shows Install to SD

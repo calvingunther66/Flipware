@@ -44,6 +44,7 @@ libs = env.BuildModules(
         "momentum",
         "heatshrink",
         "ble_profile",
+        "icm42688p",
         "bit_lib",
         "datetime",
         "ieee754_parse_wrap",

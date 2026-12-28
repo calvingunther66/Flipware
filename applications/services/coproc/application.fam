@@ -5,5 +5,5 @@ App(
     cdefines=["SRV_COPROC"],
     requires=["expansion_start"],
     order=130,
-    sdk_headers=["coproc.h", "coproc_bus.h"],
+    sdk_headers=["coproc.h", "coproc_bus.h", "coproc_hid.h"],
 )
