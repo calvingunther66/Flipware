@@ -20,6 +20,7 @@ import os
 import pathlib
 import re
 import runpy
+import signal
 import subprocess
 import sys
 import tempfile
@@ -31,6 +32,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 HELLO_TASK, TASK_HID, TASK_GPIO, TASK_EVENTS, TASK_BUS = 0xFF, 3, 4, 5, 7
 TASKS = (0, 1, 2, TASK_HID, TASK_GPIO, TASK_EVENTS, TASK_BUS)
+NOBODYS_TASK = 31
 OP_EDGE = 4
 WINDOW = 8
 MAX_PAYLOAD = 4096
@@ -286,10 +288,12 @@ def make_module():
             self.events = set()
             self.event_id = 0
             self.pulse = None
+            self.sure = 0.0
 
         def handshake(self, rate=v.BAUD):
             super().handshake(rate)
             self.held = 0
+            self.sure = time.monotonic()
             self.events = set()
             tasks = sum(1 << t for t in TASKS)
             hello = (
@@ -306,6 +310,21 @@ def make_module():
         def _status(self, error=0):
             if not self.holding:
                 super()._status(error)
+
+        def _handle(self, data):
+            if data[0] != v.x.HEARTBEAT:
+                self.sure = time.monotonic()
+            super()._handle(data)
+
+        def _is_it_there(self):
+            """A Flipper that heard nothing for a quarter of a second (a busy
+            computer paused this program) lets go, and waits for a call at 9600
+            baud. This wire has no speed: the heartbeat that it begins with
+            looks like one of the old link, again and again, where a real
+            module has only noise. So ask for what only a link gives: an event
+            that nobody wants is refused."""
+            if time.monotonic() - self.sure > 0.5:
+                self._chunks(0xFFFF, NOBODYS_TASK, v.REQUEST, b"", 1)
 
         holding = False
 
@@ -363,6 +382,7 @@ def make_module():
             return True
 
         def _send_results(self):
+            self._is_it_there()
             while self.results:
                 job, task, failed, data = self.results.pop(0)
                 window = self.result_window.pop(job, 1)
@@ -513,13 +533,38 @@ def checks(firmware, apps):
         vgm = base.Module(bench, "--no-splash", "--text", text)
         check("the Flipper confirms the hello", vgm.said("hello confirmed"), vgm.out)
         check("the screen stream runs", vgm.said("screen stream: on HDMI"), vgm.out)
-        _, out = bench.fe("cli", "vgm info")
+
+        def info(seconds=5):
+            """`vgm info`, once there is a link: it goes when a busy computer
+            keeps the module from saying anything for a quarter of a second"""
+            said = []
+
+            def linked():
+                said.append(bench.fe("cli", "vgm info")[1])
+                return "Flipware" in said[-1]
+
+            base.wait_for(linked, seconds)
+            return said[-1]
+
+        out = info()
         check(
             "`vgm info` has the hello: version, protocol, window, events",
             "Flipware 1.0.0" in out
             and "protocol v2, 2000000 baud, window 8, events yes" in out
             and "tasks 0xbf, up to 4096 bytes" in out,
             out,
+        )
+
+        streams = vgm.out.count("screen stream: on HDMI")
+        vgm.proc.send_signal(signal.SIGSTOP)
+        time.sleep(0.6)
+        vgm.proc.send_signal(signal.SIGCONT)
+        base.wait_for(lambda: vgm.out.count("screen stream: on HDMI") > streams, 5)
+        out = info()
+        check(
+            "a module that was quiet for too long is back in a moment",
+            vgm.out.count("screen stream: on HDMI") > streams and "Flipware" in out,
+            out + vgm.out,
         )
 
         ref = bytes((i * 7 + i // 13) & 0xFF for i in range(4000))
@@ -765,7 +810,7 @@ def checks(firmware, apps):
         bench.fe("cli", "gpio set PC1 1")
         base.wait_for(lambda: vgm.out.count("hello confirmed") > hellos + 2, 20)
         bench.fe("cli", "gpio mode PC1 0")
-        _, out = bench.fe("cli", "vgm info")
+        out = info()
         check("RUN high: it says hello again", "Flipware 1.0.0" in out, out + vgm.out)
 
         log = bench.uart_text(every=True)
