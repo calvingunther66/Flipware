@@ -285,6 +285,7 @@ if env["IS_BASE_FIRMWARE"]:
             f for f in fwenv["LINKFLAGS"] if isinstance(f, str) and "--wrap" in f
         ]
         slot_ld = fwenv.File("#/targets/f7/module_slot.ld")
+        slot_script = fwenv.File("${BUILD_SLOT_SCRIPT}")
     for slot_name, slot_lib in slot_libs.items():
         slot_path = "${BUILD_DIR}/slots/" + slot_name
         slot_id = fwenv["SLOT_MODULES"][slot_name]
@@ -302,11 +303,13 @@ if env["IS_BASE_FIRMWARE"]:
             SLOT_WRAP_FLAGS=slot_wrap_flags,
         )
         Depends(slot_elf, slot_ld)
+        Depends(slot_meta_c, slot_script)
         slot_image = slot_env.SlotStamp(
             f"{slot_path}.slot",
             [slot_elf, fwelf],
             SLOT_ID=slot_id,
         )
+        Depends(slot_image, slot_script)
         fw_artifacts.append(slot_image[0])
         extra_dist.append((slot_image[0], f"apps_data/slots/{slot_name}.slot"))
 
