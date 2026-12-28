@@ -48,11 +48,7 @@ bool subghz_txrx_gen_data_protocol(
     bool res = false;
 
     subghz_txrx_create_protocol_key_set_preset(instance, preset_name, frequency);
-    subghz_txrx_ensure_protocol(instance, protocol_name);
-    instance->decoder_result =
-        subghz_receiver_search_decoder_base_by_name(instance->receiver, protocol_name);
-
-    if(instance->decoder_result == NULL) {
+    if(!subghz_txrx_load_decoder_by_name_protocol(instance, protocol_name)) {
         //TODO FL-3502: Error
         // furi_string_set(error_str, "Protocol not\nfound!");
         // scene_manager_next_scene(scene_manager, SubGhzSceneShowErrorSub);

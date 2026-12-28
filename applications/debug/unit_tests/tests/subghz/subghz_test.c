@@ -30,7 +30,7 @@
 #define NICE_FLOR_S_DIR_NAME    EXT_PATH("subghz/assets/nice_flor_s")
 #define ALUTECH_AT_4N_DIR_NAME  EXT_PATH("subghz/assets/alutech_at_4n")
 #define TEST_RANDOM_DIR_NAME    EXT_PATH("unit_tests/subghz/test_random_raw.sub")
-#define TEST_RANDOM_COUNT_PARSE 328
+#define TEST_RANDOM_COUNT_PARSE 55
 #define TEST_TIMEOUT            10000
 
 static SubGhzEnvironment* environment_handler;
@@ -38,6 +38,23 @@ static SubGhzReceiver* receiver_handler;
 //static SubGhzTransmitter* transmitter_handler;
 static SubGhzFileEncoderWorker* file_worker_encoder_handler;
 static uint16_t subghz_test_decoder_count = 0;
+
+/* Most decoders live in SD card bundles (applications/main/subghz/plugins), and they don't all fit
+ * in RAM next to the unit tests. So the tests have the firmware's protocols and one bundle at a
+ * time: the last one that a test asked for with subghz_test_use_protocol(). */
+#define SUBGHZ_TEST_BUNDLE(id) EXT_PATH("apps_assets/subghz/plugins/subghz_plugin_" id ".fal")
+static const char* const subghz_test_bundles[] = {
+    SUBGHZ_TEST_BUNDLE("remotes1"),
+    SUBGHZ_TEST_BUNDLE("remotes2"),
+    SUBGHZ_TEST_BUNDLE("remotes3"),
+    SUBGHZ_TEST_BUNDLE("remotes4"),
+    SUBGHZ_TEST_BUNDLE("remotes5"),
+    SUBGHZ_TEST_BUNDLE("ht12x"),
+    SUBGHZ_TEST_BUNDLE("ansonic"),
+};
+static PluginManager* subghz_test_bundle_manager = NULL;
+static const SubGhzProtocol** subghz_test_items = NULL;
+static SubGhzProtocolRegistry subghz_test_registry;
 
 static void subghz_test_rx_callback(
     SubGhzReceiver* receiver,
@@ -54,29 +71,96 @@ static void subghz_test_rx_callback(
     subghz_test_decoder_count++;
 }
 
+static void subghz_test_receiver_alloc(void) {
+    receiver_handler = subghz_receiver_alloc_init(environment_handler);
+    subghz_receiver_set_filter(receiver_handler, SubGhzProtocolFlag_Decodable);
+    subghz_receiver_set_rx_callback(receiver_handler, subghz_test_rx_callback, NULL);
+}
+
+static void subghz_test_receiver_and_bundle_free(void) {
+    // The receiver first: its decoders run code from the bundle
+    if(receiver_handler) subghz_receiver_free(receiver_handler);
+    receiver_handler = NULL;
+    subghz_environment_set_protocol_registry(environment_handler, &subghz_protocol_registry);
+    if(subghz_test_bundle_manager) plugin_manager_free(subghz_test_bundle_manager);
+    subghz_test_bundle_manager = NULL;
+    free(subghz_test_items);
+    subghz_test_items = NULL;
+}
+
+static const SubGhzProtocolPlugin*
+    subghz_test_bundle_load(PluginManager** manager, const char* path) {
+    *manager = plugin_manager_alloc(
+        SUBGHZ_PROTOCOL_PLUGIN_APP_ID, SUBGHZ_PROTOCOL_PLUGIN_API_VERSION, firmware_api_interface);
+    if(plugin_manager_load_single(*manager, path) != PluginManagerErrorNone) {
+        FURI_LOG_E(TAG, "Cannot load %s", path);
+        return NULL;
+    }
+    return plugin_manager_get_ep(*manager, 0);
+}
+
+static bool subghz_test_use_protocol(const char* name) {
+    if(subghz_protocol_registry_get_by_name(
+           subghz_environment_get_protocol_registry(environment_handler), name)) {
+        return true;
+    }
+    subghz_test_receiver_and_bundle_free();
+
+    bool found = false;
+    for(size_t i = 0; i < COUNT_OF(subghz_test_bundles) && !found; i++) {
+        const SubGhzProtocolPlugin* bundle =
+            subghz_test_bundle_load(&subghz_test_bundle_manager, subghz_test_bundles[i]);
+        for(size_t j = 0; bundle && j < bundle->count; j++) {
+            if(strcmp(bundle->items[j]->name, name) == 0) found = true;
+        }
+        if(found) {
+            const size_t firmware = subghz_protocol_registry_count(&subghz_protocol_registry);
+            const size_t count = firmware + bundle->count;
+            subghz_test_items = malloc(count * sizeof(SubGhzProtocol*));
+            for(size_t j = 0; j < count; j++) {
+                subghz_test_items[j] =
+                    j < firmware ?
+                        subghz_protocol_registry_get_by_index(&subghz_protocol_registry, j) :
+                        bundle->items[j - firmware];
+            }
+            const SubGhzProtocolRegistry registry = {.items = subghz_test_items, .size = count};
+            memcpy(&subghz_test_registry, &registry, sizeof(registry));
+            subghz_environment_set_protocol_registry(environment_handler, &subghz_test_registry);
+        } else {
+            plugin_manager_free(subghz_test_bundle_manager);
+            subghz_test_bundle_manager = NULL;
+        }
+    }
+    if(!found) FURI_LOG_E(TAG, "No bundle has %s", name);
+    subghz_test_receiver_alloc();
+    return found;
+}
+
 static void subghz_test_init(void) {
     environment_handler = subghz_environment_alloc();
     subghz_environment_set_nice_flor_s_rainbow_table_file_name(
         environment_handler, NICE_FLOR_S_DIR_NAME);
     subghz_environment_set_alutech_at_4n_rainbow_table_file_name(
         environment_handler, ALUTECH_AT_4N_DIR_NAME);
+    // This also unpacks the bundles from subghz.fap when the app has not been opened yet
     subghz_environment_load_plugins(environment_handler);
+    subghz_environment_unload_plugins(environment_handler);
+    subghz_environment_set_protocol_registry(environment_handler, &subghz_protocol_registry);
 
     subghz_devices_init();
 
-    receiver_handler = subghz_receiver_alloc_init(environment_handler);
-    subghz_receiver_set_filter(receiver_handler, SubGhzProtocolFlag_Decodable);
-    subghz_receiver_set_rx_callback(receiver_handler, subghz_test_rx_callback, NULL);
+    subghz_test_receiver_alloc();
 }
 
 static void subghz_test_deinit(void) {
     subghz_devices_deinit();
-    subghz_receiver_free(receiver_handler);
+    subghz_test_receiver_and_bundle_free();
     subghz_environment_free(environment_handler);
 }
 
 static bool subghz_decoder_test(const char* path, const char* name_decoder) {
     subghz_test_decoder_count = 0;
+    if(!subghz_test_use_protocol(name_decoder)) return false;
     uint32_t test_start = furi_get_tick();
 
     SubGhzProtocolDecoderBase* decoder =
@@ -118,9 +202,11 @@ static bool subghz_decoder_test(const char* path, const char* name_decoder) {
     }
 }
 
+// Noise, with the protocols of the firmware only: TEST_RANDOM_COUNT_PARSE is what they make of it
 static bool subghz_decode_random_test(const char* path) {
     subghz_test_decoder_count = 0;
-    subghz_receiver_reset(receiver_handler);
+    subghz_test_receiver_and_bundle_free();
+    subghz_test_receiver_alloc();
     uint32_t test_start = furi_get_tick();
 
     file_worker_encoder_handler = subghz_file_encoder_worker_alloc();
@@ -148,7 +234,7 @@ static bool subghz_decode_random_test(const char* path) {
         }
         subghz_file_encoder_worker_free(file_worker_encoder_handler);
     }
-    FURI_LOG_D(TAG, "Decoder count parse %d", subghz_test_decoder_count);
+    FURI_LOG_I(TAG, "Random test: %d signals", subghz_test_decoder_count);
     if(furi_get_tick() - test_start > TEST_TIMEOUT * 10) {
         printf("Random test ERROR TimeOut\r\n");
         return false;
@@ -186,7 +272,7 @@ static bool subghz_encoder_test(const char* path) {
         }
         file_load = true;
     } while(false);
-    if(file_load) {
+    if(file_load && subghz_test_use_protocol(furi_string_get_cstr(temp_str))) {
         SubGhzTransmitter* transmitter =
             subghz_transmitter_alloc_init(environment_handler, furi_string_get_cstr(temp_str));
         subghz_transmitter_deserialize(transmitter, fff_data_file);
@@ -195,16 +281,19 @@ static bool subghz_encoder_test(const char* path) {
             receiver_handler, furi_string_get_cstr(temp_str));
 
         if(decoder) {
-            LevelDuration level_duration;
+            // On the air two durations of the same level in a row are one long one
+            bool level = false;
+            uint32_t duration = 0;
             while(furi_get_tick() - test_start < TEST_TIMEOUT) {
-                level_duration = subghz_transmitter_yield(transmitter);
-                if(!level_duration_is_reset(level_duration)) {
-                    bool level = level_duration_get_level(level_duration);
-                    uint32_t duration = level_duration_get_duration(level_duration);
+                LevelDuration level_duration = subghz_transmitter_yield(transmitter);
+                const bool end = level_duration_is_reset(level_duration);
+                if(duration && (end || level_duration_get_level(level_duration) != level)) {
                     decoder->protocol->decoder->feed(decoder, level, duration);
-                } else {
-                    break;
+                    duration = 0;
                 }
+                if(end) break;
+                level = level_duration_get_level(level_duration);
+                duration += level_duration_get_duration(level_duration);
             }
             furi_delay_ms(10);
         }
@@ -929,13 +1018,13 @@ MU_TEST(subghz_encoder_marantec24_test) {
 #define SUBGHZ_TEST_PLUGIN_COUNT 7
 
 static const char* const subghz_test_plugin_files[SUBGHZ_TEST_PLUGIN_COUNT] = {
-    EXT_PATH("apps_assets/subghz/plugins/subghz_plugin_ws1.fal"),
-    EXT_PATH("apps_assets/subghz/plugins/subghz_plugin_ws2.fal"),
-    EXT_PATH("apps_assets/subghz/plugins/subghz_plugin_ws3.fal"),
-    EXT_PATH("apps_assets/subghz/plugins/subghz_plugin_tpms.fal"),
-    EXT_PATH("apps_assets/subghz/plugins/subghz_plugin_x10.fal"),
-    EXT_PATH("apps_assets/subghz/plugins/subghz_plugin_pager.fal"),
-    EXT_PATH("apps_assets/subghz/plugins/subghz_plugin_bisecur.fal"),
+    SUBGHZ_TEST_BUNDLE("ws1"),
+    SUBGHZ_TEST_BUNDLE("ws2"),
+    SUBGHZ_TEST_BUNDLE("ws3"),
+    SUBGHZ_TEST_BUNDLE("tpms"),
+    SUBGHZ_TEST_BUNDLE("x10"),
+    SUBGHZ_TEST_BUNDLE("pager"),
+    SUBGHZ_TEST_BUNDLE("bisecur"),
 };
 
 typedef struct {
@@ -970,18 +1059,8 @@ static SubGhzTestPluginSet* subghz_test_plugin_set_alloc(void) {
     size_t count = subghz_protocol_registry_count(&subghz_protocol_registry);
     const SubGhzProtocolPlugin* plugins[SUBGHZ_TEST_PLUGIN_COUNT] = {0};
     for(size_t i = 0; i < SUBGHZ_TEST_PLUGIN_COUNT; i++) {
-        set->managers[i] = plugin_manager_alloc(
-            SUBGHZ_PROTOCOL_PLUGIN_APP_ID,
-            SUBGHZ_PROTOCOL_PLUGIN_API_VERSION,
-            firmware_api_interface);
-        PluginManagerError error =
-            plugin_manager_load_single(set->managers[i], subghz_test_plugin_files[i]);
-        if(error != PluginManagerErrorNone) {
-            FURI_LOG_E(TAG, "Cannot load %s (error %d)", subghz_test_plugin_files[i], error);
-            continue;
-        }
-        plugins[i] = plugin_manager_get_ep(set->managers[i], 0);
-        count += plugins[i]->count;
+        plugins[i] = subghz_test_bundle_load(&set->managers[i], subghz_test_plugin_files[i]);
+        if(plugins[i]) count += plugins[i]->count;
     }
 
     set->items = malloc(count * sizeof(SubGhzProtocol*));
@@ -1574,23 +1653,23 @@ MU_TEST(subghz_history_dedup_test) {
     mu_assert_int_eq(4, subghz_history_get_item(history));
 
     mu_assert(
-        subghz_history_get_protocol(history, 0) == &subghz_test_history_proto_b,
+        subghz_history_is_protocol(history, 0, &subghz_test_history_proto_b),
         "Expected ProtoB at idx 0");
     mu_assert_int_eq(0x00000000, subghz_history_get_hash_data(history, 0));
 
     mu_assert(
-        subghz_history_get_protocol(history, 1) == &subghz_test_history_proto_a,
+        subghz_history_is_protocol(history, 1, &subghz_test_history_proto_a),
         "Expected ProtoA at idx 1");
     mu_assert_int_eq(0xDEADBEEF, subghz_history_get_hash_data(history, 1));
 
     mu_assert(
-        subghz_history_get_protocol(history, 2) == &subghz_test_history_proto_a,
+        subghz_history_is_protocol(history, 2, &subghz_test_history_proto_a),
         "Expected ProtoA at idx 2");
     mu_assert_int_eq(0x00000000, subghz_history_get_hash_data(history, 2));
     mu_assert_int_eq(1, subghz_history_get_repeats(history, 2));
 
     mu_assert(
-        subghz_history_get_protocol(history, 3) == &subghz_test_history_proto_b,
+        subghz_history_is_protocol(history, 3, &subghz_test_history_proto_b),
         "Expected ProtoB at idx 3");
     mu_assert_int_eq(0xDEADBEEF, subghz_history_get_hash_data(history, 3));
     mu_assert_int_eq(1, subghz_history_get_repeats(history, 3));
@@ -1686,6 +1765,7 @@ static void subghz_test_128bit_protocol_roundtrip(
     bool expect_key_change,
     bool expect_data_change) {
     SubGhzEnvironment* env = subghz_environment_alloc();
+    subghz_environment_set_protocol_registry(env, &subghz_protocol_registry);
     subghz_test_128bit_add_keystore_key(env, key_type, mf_key);
 
     const SubGhzProtocol* protocol = subghz_protocol_registry_get_by_name(

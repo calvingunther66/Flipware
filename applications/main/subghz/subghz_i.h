@@ -58,6 +58,8 @@ struct SubGhz {
 
     SceneManager* scene_manager;
     ViewDispatcher* view_dispatcher;
+    SubGhzViewId current_view;
+    uint32_t views_to_release;
 
     Submenu* submenu;
     Popup* popup;
@@ -153,7 +155,10 @@ SubGhzViewTransmitter* subghz_get_transmitter(SubGhz* subghz);
 SubGhzFrequencyAnalyzer* subghz_get_frequency_analyzer(SubGhz* subghz);
 SubGhzReadRAW* subghz_get_read_raw(SubGhz* subghz);
 #endif
+/** Free a view made by its getter, now or, if it is on screen, once another one is shown */
 void subghz_release_lazy_view(SubGhz* subghz, SubGhzViewId view_id);
+/** Show a view. Scenes use this and not the view dispatcher, see subghz_release_lazy_view() */
+void subghz_switch_to_view(SubGhz* subghz, SubGhzViewId view_id);
 
 extern const NotificationSequence subghz_sequence_rx;
 extern const NotificationSequence subghz_sequence_rx_locked;

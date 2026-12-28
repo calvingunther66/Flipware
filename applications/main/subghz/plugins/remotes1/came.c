@@ -1,4 +1,5 @@
 #include "came.h"
+#include "../subghz_plugin_encoder.h"
 
 #include <lib/subghz/blocks/const.h>
 #include <lib/subghz/blocks/decoder.h>
@@ -82,7 +83,7 @@ const SubGhzProtocol subghz_protocol_came = {
             SubGhzProtocolFlag_Send,
 
     .decoder = &subghz_protocol_came_decoder,
-    .encoder = &subghz_protocol_came_encoder,
+    .encoder = SUBGHZ_PLUGIN_ENCODER(subghz_protocol_came_encoder),
 };
 
 void* subghz_protocol_encoder_came_alloc(SubGhzEnvironment* environment) {

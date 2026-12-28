@@ -239,20 +239,20 @@ void subghz_txrx_speaker_set_state(SubGhzTxRx* instance, SubGhzSpeakerState stat
 SubGhzSpeakerState subghz_txrx_speaker_get_state(SubGhzTxRx* instance);
 
 /**
- * Enable or disable automatic preset-based protocol plugin loading.
+ * Load the protocol plugins for the current preset, frequency and hopping state, before decoding.
+ * From then on subghz_txrx_rx_start() loads others when those changed. Any decoder taken from the
+ * receiver before can be gone afterwards.
  *
  * @param instance Pointer to a SubGhzTxRx
- * @param follow True to load modulation plugin bundles when the preset changes
  */
-void subghz_txrx_set_plugins_follow_preset(SubGhzTxRx* instance, bool follow);
+void subghz_txrx_plugins_load(SubGhzTxRx* instance);
 
 /**
- * Ensure the plugin bundle for a protocol (if any) is loaded and rebuild the receiver if needed.
+ * Unload all protocol plugins, for what needs the memory more, until subghz_txrx_plugins_load().
  *
  * @param instance Pointer to a SubGhzTxRx
- * @param protocol_name Name of protocol
  */
-void subghz_txrx_ensure_protocol(SubGhzTxRx* instance, const char* protocol_name);
+void subghz_txrx_plugins_unload(SubGhzTxRx* instance);
 
 size_t subghz_txrx_plugins_get_bundle_count(SubGhzTxRx* instance);
 const char* subghz_txrx_plugins_get_bundle_id(SubGhzTxRx* instance, size_t index);
@@ -262,6 +262,12 @@ SubGhzPluginStatus subghz_txrx_plugins_get_bundle_status(SubGhzTxRx* instance, s
 size_t subghz_txrx_plugins_get_loaded_count(SubGhzTxRx* instance);
 size_t subghz_txrx_plugins_get_skipped_count(SubGhzTxRx* instance);
 uint32_t subghz_txrx_plugins_get_disabled_mask(SubGhzTxRx* instance);
+
+/**
+ * One or two words on the plugins for a settings row: how many are loaded while receiving, or how
+ * many are switched on before that.
+ */
+void subghz_txrx_plugins_get_summary(SubGhzTxRx* instance, char* text, size_t size);
 
 /**
  * Update a protocol plugin bundle's disabled flag in memory without writing to SD or reloading.

@@ -292,18 +292,8 @@ void subghz_scene_radio_settings_on_enter(void* context) {
         "Debug");
 
     item = variable_item_list_add(variable_item_list, "Protocol Plugins", 1, NULL, NULL);
-    char plugins_text[24];
-    size_t skipped = subghz_txrx_plugins_get_skipped_count(subghz->txrx);
-    if(skipped > 0) {
-        snprintf(plugins_text, sizeof(plugins_text), "!%zu skip", skipped);
-    } else {
-        snprintf(
-            plugins_text,
-            sizeof(plugins_text),
-            "%zu/%zu",
-            subghz_txrx_plugins_get_loaded_count(subghz->txrx),
-            subghz_txrx_plugins_get_bundle_count(subghz->txrx));
-    }
+    char plugins_text[16];
+    subghz_txrx_plugins_get_summary(subghz->txrx, plugins_text, sizeof(plugins_text));
     variable_item_set_current_value_text(item, plugins_text);
     variable_item_list_set_enter_callback(
         variable_item_list, subghz_scene_radio_settings_enter_callback, subghz);
@@ -313,7 +303,7 @@ void subghz_scene_radio_settings_on_enter(void* context) {
         scene_manager_get_scene_state(subghz->scene_manager, SubGhzSceneExtModuleSettings));
     scene_manager_set_scene_state(subghz->scene_manager, SubGhzSceneExtModuleSettings, 0);
 
-    view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdVariableItemList);
+    subghz_switch_to_view(subghz, SubGhzViewIdVariableItemList);
 }
 
 bool subghz_scene_radio_settings_on_event(void* context, SceneManagerEvent event) {

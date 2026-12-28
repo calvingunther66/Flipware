@@ -190,7 +190,7 @@ void subghz_scene_set_freq_on_enter(void* context) {
     variable_item_list_set_enter_callback(
         variable_item_list, subghz_scene_set_freq_var_list_enter_callback, subghz);
 
-    view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdVariableItemList);
+    subghz_switch_to_view(subghz, SubGhzViewIdVariableItemList);
 }
 
 bool subghz_scene_set_freq_on_event(void* context, SceneManagerEvent event) {
@@ -209,7 +209,7 @@ bool subghz_scene_set_freq_on_event(void* context, SceneManagerEvent event) {
                 100000,
                 999999);
             set_freq_view = SubGhzSetFreqViewNumberInput;
-            view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdNumberInput);
+            subghz_switch_to_view(subghz, SubGhzViewIdNumberInput);
             consumed = true;
         } else if(event.event == SubGhzCustomEventNumberInputDone) {
             uint32_t frequency = set_freq_manual_frequency;
@@ -226,7 +226,7 @@ bool subghz_scene_set_freq_on_event(void* context, SceneManagerEvent event) {
                 variable_item_set_current_value_text(freq_item, text_buf);
             }
             set_freq_view = SubGhzSetFreqViewList;
-            view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdVariableItemList);
+            subghz_switch_to_view(subghz, SubGhzViewIdVariableItemList);
             consumed = true;
         } else if(event.event == SubGhzCustomEventNumberInputError) {
             Popup* popup = subghz_get_popup(subghz);
@@ -244,13 +244,13 @@ bool subghz_scene_set_freq_on_event(void* context, SceneManagerEvent event) {
             popup_set_timeout(popup, 1500);
             popup_enable_timeout(popup);
             set_freq_view = SubGhzSetFreqViewPopup;
-            view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdPopup);
+            subghz_switch_to_view(subghz, SubGhzViewIdPopup);
             consumed = true;
         } else if(event.event == SubGhzCustomEventNumberInputRetry) {
             // Back may have closed the popup before this event arrived
             if(set_freq_view == SubGhzSetFreqViewPopup) {
                 set_freq_view = SubGhzSetFreqViewNumberInput;
-                view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdNumberInput);
+                subghz_switch_to_view(subghz, SubGhzViewIdNumberInput);
             }
             consumed = true;
         } else if(event.event == SubGhzCustomEventSceneSetFreqContinue) {
@@ -263,11 +263,11 @@ bool subghz_scene_set_freq_on_event(void* context, SceneManagerEvent event) {
                 popup_disable_timeout(subghz->popup);
             }
             set_freq_view = SubGhzSetFreqViewNumberInput;
-            view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdNumberInput);
+            subghz_switch_to_view(subghz, SubGhzViewIdNumberInput);
             consumed = true;
         } else if(set_freq_view == SubGhzSetFreqViewNumberInput) {
             set_freq_view = SubGhzSetFreqViewList;
-            view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdVariableItemList);
+            subghz_switch_to_view(subghz, SubGhzViewIdVariableItemList);
             consumed = true;
         }
     }
