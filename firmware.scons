@@ -181,8 +181,12 @@ if env["IS_BASE_FIRMWARE"]:
         fwenv.Replace(SLOT_MODULES={"lfrfid": 1, "nfc": 2})
         # Start and size of the slot that each one runs from, and its part of
         # module_slot_ram. Same as in furi_hal_flash_i.h
-        slot_main = dict(SLOT_ORIGIN="0x080AC000", SLOT_LENGTH="0x20000", SLOT_RAM_OFFSET="0")
-        slot_small = dict(SLOT_ORIGIN="0x080CC000", SLOT_LENGTH="0xA000", SLOT_RAM_OFFSET="64")
+        slot_main = dict(
+            SLOT_ORIGIN="0x080AC000", SLOT_LENGTH="0x20000", SLOT_RAM_OFFSET="0"
+        )
+        slot_small = dict(
+            SLOT_ORIGIN="0x080CC000", SLOT_LENGTH="0xA000", SLOT_RAM_OFFSET="64"
+        )
         fwenv.Replace(SLOT_LAYOUT={"lfrfid": slot_small, "nfc": slot_main})
 
     fwenv.SetDefault(FBT_FAP_DEBUG_ELF_ROOT=fwenv["BUILD_DIR"].Dir(".extapps"))

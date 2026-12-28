@@ -14,6 +14,7 @@ with the Flipper Zero board), and runs these checks, each in its own job with a
 | `emulator / emulator (ble)` | `scripts/ble_check.py` | the radio stack starts, a phone pairs, RPC over BLE |
 | `emulator / emulator (uart)` | `scripts/uart_check.py` | the header's serial ports and the expansion link |
 | `emulator / emulator (lock)` | `scripts/lock_check.py` | a module on the expansion port cannot unlock a PIN-locked Flipper |
+| `emulator / emulator (slots)` | `slots_check.py` (in this folder) | NFC and RFID load into flash when needed, and again after damage, a bad SD card or a power loss halfway; see `documentation/ModuleSlots.md` |
 | `emulator / emulator (fwbugs)` | `scripts/fwbugs_check.py` | the storage RPC, the ISO14443-3B dump and the NFC app's exit survive the inputs that used to crash them (FW-01, FW-02, FW-06; its FW-04/19 fuzz run is off until FW-05 is fixed; see `documentation/FirmwareBugTriage.md`) |
 
 Make a job a required check in the `dev` ruleset only after several green runs, and
@@ -39,7 +40,7 @@ short-lived (1-day) workflow artifact.
   pull request builds and tests an ephemeral local artifact without pushing to GHCR, and
   merging to `dev` publishes the new image to GHCR for subsequent runs. Nothing else
   changes by itself, so a FlipperEmu push cannot turn Flipware's pull requests red.
-- `run-check.sh` is not in the image: the workflow mounts it, so a change to how the
+- `run-check.sh` and `slots_check.py` are not in the image: the workflow mounts them, so a change to how the
   checks are run does not rebuild QEMU.
 - The image is built on Python 3.13: FlipperEmu's launcher needs 3.13 or newer (3.12's
   argparse rejects commands such as `uart send --hex 41 42`).
