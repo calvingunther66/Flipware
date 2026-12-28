@@ -21,6 +21,7 @@ and runs one test; a non-zero exit means it failed.
 | `zerofido_security` | ZeroFIDO hardware-only input enforcement on approval, assertion-selection, and PIN-confirm views plus `FuriHalRtcFlagLock` gating across CTAP2, ClientPIN, and U2F (ASan and UBSan) |
 | `elements_fit_width` | Single-pass u8g2 UTF-8 prefix fitting in `canvas.c` / `elements.c`: equivalence across all built-in fonts, UTF-8 boundaries, narrow widths, O(K) lookup regression, and microbenchmark (ASan and UBSan) |
 | `release_notes` | Release notes are read from the tag's `CHANGELOG.md` section only |
+| `vgm_display` | `scripts/vgm_display.py`: stream decoder with split, damaged and unknown messages, message encoding within the firmware's 64-byte buffer, keyboard mapping, port detection, and `--send`/`--screenshot` against a modelled VGM |
 | `size_report` | `scripts/size_report.py`: ELF section and symbol sizes, radio address, comparison with the last build, and the free-flash and growth gates |
 | `canvas_bitmap` | Direct ST756x unrotated bitmap fast path in `canvas.c`: 1,024-byte framebuffer parity, fallback paths, and zero `u8g2_DrawHVLine` call regression check (ASan and UBSan) |
 | `rpc_storage_staging` | 4,096-byte multi-sector staging buffer in `rpc_storage.c`: boundary sizes, 8x Storage IPC & SD `CMD18`/`CMD25` reduction, low-heap fallback, interrupted writes, and error propagation (ASan and UBSan) |
