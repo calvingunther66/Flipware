@@ -17,6 +17,7 @@ and runs one test; a non-zero exit means it failed.
 | `subghz_custom_preset` | Custom preset validation before appending in `lib/subghz/subghz_setting.c`: delete-then-malformed double-free regression, missing/empty/odd/invalid-hex/oversized rejection, 512-byte boundary, and `setting_user` recovery (ASan and UBSan) |
 | `infrared_decoder` | Every infrared protocol round-trips, and random and damaged timings never break a decoder (ASan and UBSan) |
 | `text_input` | On-screen keyboard drawing with texts up to 600 characters and every cursor position (ASan and UBSan) |
+| `number_input` | Characters typed over RPC into the number keyboard: digits, limits, sign, Backspace, Enter, and letters left alone (ASan and UBSan) |
 | `u2f_view` | U2F/FIDO2 prompt and Device UV PIN hardware-only input enforcement (ASan and UBSan) |
 | `zerofido_security` | ZeroFIDO hardware-only input enforcement on approval, assertion-selection, and PIN-confirm views plus `FuriHalRtcFlagLock` gating across CTAP2, ClientPIN, and U2F (ASan and UBSan) |
 | `elements_fit_width` | Single-pass u8g2 UTF-8 prefix fitting in `canvas.c` / `elements.c`: equivalence across all built-in fonts, UTF-8 boundaries, narrow widths, O(K) lookup regression, and microbenchmark (ASan and UBSan) |
