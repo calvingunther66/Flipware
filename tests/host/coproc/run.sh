@@ -1,6 +1,6 @@
 #!/bin/sh
 # Host test for Coproc capability hello handshake, stock VGM detection,
-# and reusable event flag (zero allocations/leaks on repeated timeouts)
+# windows and size limits, events, and reusable event flag (zero allocations/leaks on repeated timeouts)
 # under ASan + UBSan.
 #   tests/host/coproc/run.sh
 set -eu
@@ -12,6 +12,7 @@ ${CC:-gcc} -std=gnu17 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=
     -I "$HERE/stubs" \
     -I "$R/applications/services/coproc" \
     -I "$R/applications/services" \
+    -I "$R/applications/services/expansion" \
     "$R/applications/services/coproc/coproc.c" \
     "$HERE/test_coproc.c" \
     -o "$OUT"

@@ -99,8 +99,7 @@ static Coproc* g_coproc = NULL;
 static bool g_connected = false;
 static uint32_t g_conn_gen = 0;
 static uint32_t g_baud_rate = 0;
-static ExpansionCoprocCallback g_cb = NULL;
-static void* g_cb_ctx = NULL;
+volatile uint32_t expansion_coproc_event_mask = 0;
 
 typedef enum {
     SendBehaviorTimeout,
@@ -112,8 +111,38 @@ typedef enum {
 static SendBehavior g_send_behavior = SendBehaviorTimeout;
 static size_t g_send_calls = 0;
 static uint16_t g_last_job_id = 0;
+static uint8_t g_last_task = 0;
+static uint8_t g_last_window = 0;
+static uint8_t g_last_input[16];
+static size_t g_last_input_len = 0;
 static uint8_t g_reply_payload[64];
 static size_t g_reply_len = 0;
+
+/* ---- Mock pubsub: remembers the last event ---- */
+
+struct FuriPubSub {
+    int dummy;
+};
+
+static struct FuriPubSub g_pubsub;
+static size_t g_event_count = 0;
+static uint8_t g_event_task = 0;
+static uint8_t g_event_data[32];
+static size_t g_event_size = 0;
+
+FuriPubSub* furi_pubsub_alloc(void) {
+    return &g_pubsub;
+}
+
+void furi_pubsub_publish(FuriPubSub* pubsub, void* message) {
+    assert(pubsub == &g_pubsub);
+    const CoprocEvent* event = message;
+    assert(event->data_size <= sizeof(g_event_data));
+    g_event_count++;
+    g_event_task = event->task_type;
+    g_event_size = event->data_size;
+    memcpy(g_event_data, event->data, event->data_size);
+}
 
 bool expansion_is_module_present(void) {
     return g_connected;
@@ -136,36 +165,44 @@ bool expansion_is_connected(Expansion* instance) {
     return g_connected;
 }
 
-void expansion_set_coproc_callback(
-    Expansion* instance,
-    ExpansionCoprocCallback callback,
-    void* context) {
-    UNUSED(instance);
-    g_cb = callback;
-    g_cb_ctx = context;
+static void deliver(
+    uint16_t job_id,
+    uint8_t task_type,
+    bool is_event,
+    const uint8_t* data,
+    size_t data_size) {
+    coproc_handle_message(&(const ExpansionCoprocMessage){
+        .job_id = job_id,
+        .task_type = task_type,
+        .is_event = is_event,
+        .data = data,
+        .data_size = data_size,
+    });
 }
 
-bool expansion_coproc_send(
+bool expansion_coproc_send_windowed(
     Expansion* instance,
     uint16_t job_id,
     uint8_t task_type,
     const uint8_t* data,
-    size_t data_size) {
+    size_t data_size,
+    uint8_t window) {
     UNUSED(instance);
-    UNUSED(task_type);
-    UNUSED(data);
-    UNUSED(data_size);
     g_send_calls++;
     g_last_job_id = job_id;
+    g_last_task = task_type;
+    g_last_window = window;
+    g_last_input_len = data_size < sizeof(g_last_input) ? data_size : sizeof(g_last_input);
+    memcpy(g_last_input, data, g_last_input_len);
 
     if(g_send_behavior == SendBehaviorSendFail) {
         return false;
     }
-    if(g_send_behavior == SendBehaviorRespondOk && g_cb) {
-        g_cb(g_cb_ctx, job_id, false, g_reply_payload, g_reply_len);
-    } else if(g_send_behavior == SendBehaviorRespondOversized && g_cb) {
+    if(g_send_behavior == SendBehaviorRespondOk) {
+        deliver(job_id, task_type, false, g_reply_payload, g_reply_len);
+    } else if(g_send_behavior == SendBehaviorRespondOversized) {
         uint8_t big[16] = {0};
-        g_cb(g_cb_ctx, job_id, false, big, sizeof(big));
+        deliver(job_id, task_type, false, big, sizeof(big));
     }
     return true;
 }
@@ -205,6 +242,9 @@ static void disconnect_module(void) {
     g_baud_rate = 0;
 }
 
+static uint8_t g_hello_window = 0;
+static uint8_t g_hello_features = 0;
+
 static void send_hello(
     uint8_t proto,
     uint8_t maj,
@@ -224,14 +264,14 @@ static void send_hello(
         (uint8_t)((task_mask >> 24) & 0xFFU),
         (uint8_t)(max_payload & 0xFFU),
         (uint8_t)((max_payload >> 8) & 0xFFU),
-        0,
-        0,
+        g_hello_window,
+        g_hello_features,
         (uint8_t)(baud_rate & 0xFFU),
         (uint8_t)((baud_rate >> 8) & 0xFFU),
         (uint8_t)((baud_rate >> 16) & 0xFFU),
         (uint8_t)((baud_rate >> 24) & 0xFFU),
     };
-    g_cb(g_cb_ctx, 0, false, buf, sizeof(buf));
+    deliver(0, COPROC_TASK_HELLO, false, buf, sizeof(buf));
 }
 
 static void test_hello_decode(void) {
@@ -287,6 +327,7 @@ static void test_stock_vgm_detection_and_fallback(void) {
 
     CoprocCapabilities caps;
     assert(!coproc_get_capabilities(g_coproc, &caps));
+    assert(!coproc_module_is_outdated(g_coproc));
 
     /* GPIO fails fast without sending any frame over UART */
     g_send_calls = 0;
@@ -377,7 +418,7 @@ static void test_repeated_timeouts_zero_leaks(void) {
 
         /* Deliver a stale late response for the timed-out job_id */
         uint8_t stale[3] = {0xAA, 0xBB, 0xCC};
-        g_cb(g_cb_ctx, g_last_job_id, false, stale, sizeof(stale));
+        deliver(g_last_job_id, CoprocTaskGpio, false, stale, sizeof(stale));
     }
 
     /* Zero new event flag allocations or leaks across 500 timeouts */
@@ -420,6 +461,9 @@ static void test_legacy_v1_vgm_compatibility(void) {
     assert(coproc_get_capabilities(g_coproc, &caps));
     assert(caps.protocol_version == 1);
     assert(caps.baud_rate == 2000000UL);
+    assert(caps.window == 1 && !caps.features);
+    assert(caps.task_mask == 0x1FU);
+    assert(coproc_module_is_outdated(g_coproc));
 
     /* Offload GPIO succeeds over v1 link */
     g_send_behavior = SendBehaviorRespondOk;
@@ -442,6 +486,7 @@ static void test_legacy_v1_vgm_compatibility(void) {
     send_hello(2, 1, 2, 3, (1UL << CoprocTaskCrc32), 4096, 2000000);
     assert(coproc_get_capabilities(g_coproc, &caps));
     assert(caps.protocol_version == 2);
+    assert(!coproc_module_is_outdated(g_coproc));
     assert(coproc_supports(g_coproc, CoprocTaskCrc32));
     assert(!coproc_supports(g_coproc, CoprocTaskGpio));
 
@@ -477,6 +522,86 @@ static void test_hello_before_connection_established(void) {
     printf("[PASS] test_hello_before_connection_established\n");
 }
 
+/* The window counts only with its feature bit, and a job that the module can't
+ * hold is never sent. */
+static void test_window_and_max_payload(void) {
+    connect_module();
+    CoprocCapabilities caps;
+    const uint8_t input[33] = {0};
+    uint8_t crc[4];
+    size_t crc_size = sizeof(crc);
+    bool offloaded = false;
+
+    g_hello_window = 8;
+    g_hello_features = 0;
+    send_hello(2, 1, 0, 0, 1UL << CoprocTaskCrc32, 32, 2000000);
+    assert(coproc_get_capabilities(g_coproc, &caps));
+    assert(caps.window == 1);
+
+    g_hello_features = COPROC_FEATURE_WINDOW;
+    send_hello(2, 1, 0, 0, 1UL << CoprocTaskCrc32, 32, 2000000);
+    g_send_behavior = SendBehaviorRespondOk;
+    g_reply_len = 4;
+    g_send_calls = 0;
+    assert(coproc_run(g_coproc, CoprocTaskCrc32, input, 32, crc, &crc_size, 500, &offloaded));
+    assert(offloaded && g_send_calls == 1 && g_last_window == 8);
+
+    crc_size = sizeof(crc);
+    assert(coproc_run(g_coproc, CoprocTaskCrc32, input, 33, crc, &crc_size, 500, &offloaded));
+    assert(!offloaded && g_send_calls == 1);
+
+    disconnect_module();
+    printf("[PASS] test_window_and_max_payload\n");
+}
+
+static void test_events(void) {
+    /* Asking without a module counts, and is sent when one comes */
+    assert(!coproc_events_enable(g_coproc, CoprocTaskGpio, true));
+    assert(expansion_coproc_event_mask == (1UL << CoprocTaskGpio));
+
+    connect_module();
+    g_event_count = 0;
+    g_hello_window = 8;
+    g_hello_features = COPROC_FEATURE_WINDOW | COPROC_FEATURE_EVENTS;
+    const uint32_t mask = (1UL << CoprocTaskEvents) | (1UL << CoprocTaskGpio) |
+                          (1UL << CoprocTaskHidInject);
+    send_hello(2, 1, 0, 0, mask, 4096, 2000000);
+    assert(g_event_count == 1 && g_event_task == COPROC_TASK_HELLO);
+    assert(g_event_size == sizeof(CoprocCapabilities));
+    assert(((const CoprocCapabilities*)g_event_data)->task_mask == mask);
+
+    /* The module accepts GPIO and not HID */
+    g_send_behavior = SendBehaviorRespondOk;
+    memcpy(g_reply_payload, (uint8_t[]){1 << CoprocTaskGpio, 0, 0, 0}, 4);
+    g_reply_len = 4;
+    assert(coproc_events_enable(g_coproc, CoprocTaskGpio, true));
+    assert(g_last_task == CoprocTaskEvents && g_last_input_len == 4);
+    assert(g_last_input[0] == 1 << CoprocTaskGpio);
+    assert(!coproc_events_enable(g_coproc, CoprocTaskHidInject, true));
+    assert(g_last_input[0] == ((1 << CoprocTaskGpio) | (1 << CoprocTaskHidInject)));
+
+    const uint8_t edge[COPROC_GPIO_EDGE_RECORD_SIZE] = {16, 1, 0x10, 0x20, 0x30, 0x40};
+    deliver(77, CoprocTaskGpio, true, edge, sizeof(edge));
+    assert(g_event_count == 2 && g_event_task == CoprocTaskGpio);
+    assert(g_event_size == sizeof(edge) && !memcmp(g_event_data, edge, sizeof(edge)));
+
+    /* An event never ends a job, even with its id */
+    g_send_behavior = SendBehaviorTimeout;
+    deliver(g_last_job_id, CoprocTaskGpio, true, edge, sizeof(edge));
+    assert(!g_coproc->pending_event->flags);
+
+    /* Each user that asked has to stop asking */
+    g_send_calls = 0;
+    coproc_events_enable(g_coproc, CoprocTaskGpio, false);
+    assert(expansion_coproc_event_mask & (1UL << CoprocTaskGpio));
+    coproc_events_enable(g_coproc, CoprocTaskGpio, false);
+    coproc_events_enable(g_coproc, CoprocTaskHidInject, false);
+    assert(expansion_coproc_event_mask == 0 && g_send_calls == 0);
+
+    disconnect_module();
+    printf("[PASS] test_events\n");
+}
+
 int main(void) {
     coproc_srv_on_system_start();
     assert(g_coproc != NULL);
@@ -487,6 +612,8 @@ int main(void) {
     test_flipware_vgm_hello_and_hotswap();
     test_hello_before_connection_established();
     test_repeated_timeouts_zero_leaks();
+    test_window_and_max_payload();
+    test_events();
 
     furi_mutex_free(g_coproc->job_mutex);
     furi_mutex_free(g_coproc->pending_mutex);

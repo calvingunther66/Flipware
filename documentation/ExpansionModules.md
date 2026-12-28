@@ -112,7 +112,7 @@ The `Data` field SHALL have the following structure:
 
 COPROCESSOR frames carry chunked compute-offload and hardware-expander job messages (requests and results) as well as capability negotiation between the Flipper and a Flipware-compatible expansion module (such as the Video Game Module). The coprocessor channel is independent of an active RPC session and may be freely interleaved with `DATA`, `STATUS`, and `HEARTBEAT` frames at any time after baud-rate negotiation completes.
 
-Every COPROCESSOR frame MUST be confirmed with a `STATUS` frame (`0x00` OK on success, `0x01` Unknown error if malformed or out of sequence).
+Every COPROCESSOR frame MUST be confirmed with a `STATUS` frame, in the order in which the frames came: `0x00` (OK), or `0x01` (Unknown error) to refuse the message that the chunk belongs to, because it is out of sequence, too big, or (an event) not wanted. A refused message ends there, and its sender MUST NOT send more of it. The link stays up, and the next message starts afresh.
 
 | Header (1 byte) | Contents (9 to 65 bytes) | Checksum (1 byte) |
 |-----------------|--------------------------|-------------------|
@@ -124,7 +124,7 @@ The `Coprocessor chunk` contents SHALL have the following packed little-endian s
 |--------|---------------|-------------------|---------------------------------------------------------------------------|
 | 0..1   | `job_id`      | `uint16_t` (LE)   | Sender-assigned job ID (`1..65535`). `0` is reserved for module `HELLO`.  |
 | 2      | `task_type`   | `uint8_t`         | Task identifier (see table below).                                        |
-| 3      | `flags`       | `uint8_t`         | Bitmask of `ExpansionFrameCoprocFlag` bits.                               |
+| 3      | `flags`       | `uint8_t`         | Bits 0..3: `ExpansionFrameCoprocFlag`. Bits 4..7: result window.          |
 | 4..5   | `chunk_seq`   | `uint16_t` (LE)   | Zero-based index of this chunk within the message.                        |
 | 6..7   | `chunk_total` | `uint16_t` (LE)   | Total number of chunks in this message (`>= 1`).                          |
 | 8      | `payload_len` | `uint8_t`         | Payload byte length in this chunk (`0x00 ... 0x38`, max 56 bytes).        |
@@ -134,10 +134,11 @@ The `Coprocessor chunk` contents SHALL have the following packed little-endian s
 
 | Bit | Mask   | Name                              | Meaning                                                                  |
 |-----|--------|-----------------------------------|--------------------------------------------------------------------------|
-| 0   | `0x01` | `ExpansionFrameCoprocFlagRequest` | Set on Flipper → module requests; clear on module → Flipper results.     |
+| 0   | `0x01` | `ExpansionFrameCoprocFlagRequest` | Set on a job (Flipper → module) and on an event (module → Flipper).      |
 | 1   | `0x02` | `ExpansionFrameCoprocFlagFirst`   | Set on the first chunk (`chunk_seq == 0`) of a message.                  |
 | 2   | `0x04` | `ExpansionFrameCoprocFlagLast`    | Set on the final chunk (`chunk_seq == chunk_total - 1`) of a message.    |
 | 3   | `0x08` | `ExpansionFrameCoprocFlagError`   | Set on a result chunk to indicate the job failed; payload is undefined.  |
+| 4-7 | `0xF0` | (window)                          | On a job: how many chunks of its result may be unconfirmed. `0`: one.    |
 
 #### Coprocessor task types
 
@@ -146,8 +147,13 @@ The `Coprocessor chunk` contents SHALL have the following packed little-endian s
 | `0x00`      | `CoprocTaskCrc32`                | IEEE 802.3 CRC-32 (pipeline smoke test; has local fallback).        |
 | `0x01`      | `CoprocTaskCompressHeatshrink`   | Heatshrink LZSS compression (has local fallback).                   |
 | `0x02`      | `CoprocTaskDecompressHeatshrink` | Heatshrink LZSS decompression (has local fallback).                 |
-| `0x03`      | `CoprocTaskHidInject`            | Reserved for module USB HID actuation (no local fallback).          |
+| `0x03`      | `CoprocTaskHidInject`            | Type and point through the module's USB port (no local fallback).   |
 | `0x04`      | `CoprocTaskGpio`                 | Remote VGM breakout GPIO expander (3-byte records; no fallback).    |
+| `0x05`      | `CoprocTaskEvents`               | Say which events are wanted (see below); its events: job progress.  |
+| `0x06`      | `CoprocTaskMotion`               | Reserved: motion sensor events.                                     |
+| `0x07`      | `CoprocTaskBus`                  | Reserved: I2C, SPI, UART and PWM on the breakout.                   |
+| `0x08`      | `CoprocTaskBench`                | Reserved: measuring on the breakout.                                |
+| `0x09`      | `CoprocTaskDesktop`              | Reserved: the VGM desktop.                                          |
 | `0xFF`      | `COPROC_TASK_HELLO`              | Module capability hello announcement (protocol v2).                 |
 
 #### Capability negotiation (protocol v2)
@@ -164,10 +170,31 @@ Instead, a Flipware-compatible module announces its capabilities immediately aft
 | 3      | `fw_patch`         | `uint8_t`       | Module firmware patch version.                                         |
 | 4..7   | `task_mask`        | `uint32_t` (LE) | Bitmask of supported `CoprocTaskType` values (bit `N` = task `N`).     |
 | 8..9   | `max_payload`      | `uint16_t` (LE) | Maximum reassembled message size supported by the module (bytes).      |
-| 10..11 | `reserved`         | `uint16_t` (LE) | Reserved (`0`).                                                        |
+| 10     | `window`           | `uint8_t`       | Unconfirmed chunks that the module takes, if `features` has bit 1.     |
+| 11     | `features`         | `uint8_t`       | Bit 0: sends events. Bit 1: `window` counts.                           |
 | 12..15 | `baud_rate`        | `uint32_t` (LE) | Optional; negotiated UART baud rate (e.g. `2000000`).                  |
 
-When a stock VGM `0.1.0` connects (at `1,843,200` baud), it sends no `COPROC_TASK_HELLO` frame, so `coproc_supports()` returns `false` for all tasks, `coproc_run()` skips UART offload and uses local fallbacks (or fails fast), and HDMI screen mirroring over RPC continues uninterrupted. For backward compatibility with Flipware VGM protocol v1 firmware (and FlipperEmu), a module that negotiates `2,000,000` baud without sending `COPROC_TASK_HELLO` is treated as protocol v1 (supporting tasks `0..4`); if a v2 `COPROC_TASK_HELLO` arrives on the same connection, its explicit `task_mask` takes precedence. Capabilities are automatically invalidated whenever the expansion module disconnects or reconnects.
+When a stock VGM `0.1.0` connects (at `1,843,200` baud), it sends no `COPROC_TASK_HELLO` frame, so `coproc_supports()` returns `false` for all tasks, `coproc_run()` skips UART offload and uses local fallbacks (or fails fast), and HDMI screen mirroring over RPC continues uninterrupted. For backward compatibility with Flipware VGM protocol v1 firmware (and FlipperEmu), a module that negotiates `2,000,000` baud without sending `COPROC_TASK_HELLO` is treated as protocol v1 (supporting tasks `0..4`); if a v2 `COPROC_TASK_HELLO` arrives on the same connection, its explicit `task_mask` takes precedence. A version 1 module's firmware is out of date (`coproc_module_is_outdated()`): it gets one chunk at a time and has no events. Capabilities are automatically invalidated whenever the expansion module disconnects or reconnects.
+
+#### Windows (protocol v2)
+
+At 2 Mbaud a chunk takes 330 µs to send, and waiting for a `STATUS` after each one doubles that. With a window, up to that many chunks are sent before the first of them is confirmed. The Flipper uses the window of the module's hello for jobs, and tells the module in each job (bits 4..7 of `flags`) how much of the result it takes. A side that knows of no window sends one chunk at a time.
+
+A coprocessor chunk and a `DATA` frame of the same sender are never unconfirmed at the same time, so that it is clear what a `STATUS` belongs to.
+
+#### Events (protocol v2)
+
+A module whose hello has the events feature can send messages of its own accord. They are chunked as jobs are and have the Request flag, a `job_id` that the module counts itself, and the `task_type` that they are about. There is no result.
+
+The module sends only what is asked for: a `CoprocTaskEvents` job has a 4-byte mask (bit `N`: events of task `N`), which replaces the one before, and its result is the part of it that the module can send. The Flipper refuses an event that nobody wants any more, and the module then stops sending that task's events until it is asked again. A module forgets the mask when the link goes down.
+
+| `task_type` | Event payload                                                                                   |
+|-------------|-------------------------------------------------------------------------------------------------|
+| `0x03`      | Keys and mouse from the VGM desktop's viewer, in the records that `CoprocTaskHidInject` takes.   |
+| `0x04`      | Pin edges, 6 bytes each: pin, level after it, time in µs (`uint32_t`). Pin `0xFF`: some were lost. |
+| `0x05`      | Progress of a job: `job_id` (`uint16_t`), percent (`uint8_t`).                                  |
+
+`vgm gpio 16 watch` on the CLI shows a pin's edges as they come, and `vgm info` what the module's hello said.
 
 ## Communication flow
 

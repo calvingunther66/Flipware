@@ -948,7 +948,11 @@ Function,+,compress_stream_decoder_read,_Bool,"CompressStreamDecoder*, uint8_t*,
 Function,+,compress_stream_decoder_rewind,_Bool,CompressStreamDecoder*
 Function,+,compress_stream_decoder_seek,_Bool,"CompressStreamDecoder*, size_t"
 Function,+,compress_stream_decoder_tell,size_t,CompressStreamDecoder*
+Function,+,coproc_events_enable,_Bool,"Coproc*, CoprocTaskType, _Bool"
+Function,+,coproc_get_capabilities,_Bool,"Coproc*, CoprocCapabilities*"
+Function,+,coproc_get_pubsub,FuriPubSub*,Coproc*
 Function,+,coproc_is_available,_Bool,Coproc*
+Function,+,coproc_module_is_outdated,_Bool,Coproc*
 Function,+,coproc_register_fallback,void,"Coproc*, CoprocTaskType, CoprocFallbackFn, void*"
 Function,+,coproc_run,_Bool,"Coproc*, CoprocTaskType, const uint8_t*, size_t, uint8_t*, size_t*, uint32_t, _Bool*"
 Function,+,coproc_supports,_Bool,"Coproc*, CoprocTaskType"
