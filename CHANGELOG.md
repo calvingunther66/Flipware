@@ -27,6 +27,9 @@ tag with no section of its own fails the release job.
 ## Unreleased
 
 ### Fixed
+- Sub-GHz: Revers RB2 remotes are decoded from the first frame or two. The decoder could take about 60 frames to line up with the signal (#687)
+- Sub-GHz: a Marantec24 signal sent by a Flipper is decoded again, the pause between its frames was just outside of what the decoder took (#687)
+- Unit tests: the Sub-GHz tests run again on a Flipper and in the emulator. They loaded every decoder bundle at once and ran out of memory; now they load one at a time (#687)
 - Sub-GHz: opening a received signal, or leaving any other screen that owned the view being shown, no longer closes the whole app (#687)
 - Sub-GHz: Read decodes far more everyday remotes again. The SD card bundles are grouped by band and loaded for the frequency in use, without their encoders, when receiving starts. In the emulator 22 of the 33 AM remotes and weather stations recorded for the unit tests decode at 433.92 MHz, and all 7 at 315 MHz (#687)
 - Sub-GHz: the list of received signals no longer keeps pointers into a protocol bundle that may have been unloaded since (#687)

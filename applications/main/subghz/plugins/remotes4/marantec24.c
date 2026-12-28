@@ -35,6 +35,11 @@ typedef enum {
     Marantec24DecoderStepCheckDuration,
 } Marantec24DecoderStep;
 
+// The pause between two frames, as captured (15.2 ms, 16.2 ms before the last one) and as sent
+#define MARANTEC24_GAP \
+    (subghz_protocol_marantec24_const.te_long * 9 + subghz_protocol_marantec24_const.te_short)
+#define MARANTEC24_GAP_DELTA (subghz_protocol_marantec24_const.te_delta * 6)
+
 const SubGhzProtocolDecoder subghz_protocol_marantec24_decoder = {
     .alloc = subghz_protocol_decoder_marantec24_alloc,
     .free = subghz_protocol_decoder_marantec24_free,
@@ -107,10 +112,8 @@ static void
                 level_duration_make(true, (uint32_t)subghz_protocol_marantec24_const.te_short);
             if(i == 1) {
                 //Send gap if bit was last
-                instance->encoder.upload[index++] = level_duration_make(
-                    false,
-                    (uint32_t)subghz_protocol_marantec24_const.te_long * 9 +
-                        subghz_protocol_marantec24_const.te_short);
+                instance->encoder.upload[index++] =
+                    level_duration_make(false, (uint32_t)MARANTEC24_GAP);
             } else {
                 instance->encoder.upload[index++] = level_duration_make(
                     false, (uint32_t)subghz_protocol_marantec24_const.te_long * 2);
@@ -121,10 +124,8 @@ static void
                 level_duration_make(true, (uint32_t)subghz_protocol_marantec24_const.te_long);
             if(i == 1) {
                 //Send gap if bit was last
-                instance->encoder.upload[index++] = level_duration_make(
-                    false,
-                    (uint32_t)subghz_protocol_marantec24_const.te_long * 9 +
-                        subghz_protocol_marantec24_const.te_short);
+                instance->encoder.upload[index++] =
+                    level_duration_make(false, (uint32_t)MARANTEC24_GAP);
             } else {
                 instance->encoder.upload[index++] = level_duration_make(
                     false, (uint32_t)subghz_protocol_marantec24_const.te_short * 3);
@@ -233,8 +234,7 @@ void subghz_protocol_decoder_marantec24_feed(void* context, bool level, volatile
 
     switch(instance->decoder.parser_step) {
     case Marantec24DecoderStepReset:
-        if((!level) && (DURATION_DIFF(duration, subghz_protocol_marantec24_const.te_long * 9) <
-                        subghz_protocol_marantec24_const.te_delta * 4)) {
+        if((!level) && (DURATION_DIFF(duration, MARANTEC24_GAP) < MARANTEC24_GAP_DELTA)) {
             //Found GAP
             instance->decoder.decode_data = 0;
             instance->decoder.decode_count_bit = 0;
@@ -269,8 +269,7 @@ void subghz_protocol_decoder_marantec24_feed(void* context, bool level, volatile
                 instance->decoder.parser_step = Marantec24DecoderStepSaveDuration;
             } else if(
                 // End of the key
-                DURATION_DIFF(duration, subghz_protocol_marantec24_const.te_long * 9) <
-                subghz_protocol_marantec24_const.te_delta * 4) {
+                DURATION_DIFF(duration, MARANTEC24_GAP) < MARANTEC24_GAP_DELTA) {
                 //Found next GAP and add bit 0 or 1 (only bit 0 was found on the remotes)
                 if((DURATION_DIFF(
                         instance->decoder.te_last, subghz_protocol_marantec24_const.te_long) <
