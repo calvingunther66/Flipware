@@ -13,7 +13,7 @@
 #include <gui/view_dispatcher.h>
 #include <gui/scene_manager.h>
 #include <notification/notification.h>
-#include <coproc/coproc.h>
+
 #include <storage/storage.h>
 
 #include <gui/modules/submenu.h>
@@ -54,7 +54,7 @@ struct Hid {
     FuriHalBleProfileBase* ble_hid_profile;
     BleProfileHidExtParams ble_hid_cfg;
     Bt* bt;
-    Coproc* coproc; // For the transport through the Video Game Module
+    struct Coproc* coproc; // For the transport through the Video Game Module
     bool vgm_connected;
     Gui* gui;
     NotificationApp* notifications;
