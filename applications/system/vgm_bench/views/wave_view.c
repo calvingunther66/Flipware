@@ -11,7 +11,7 @@
 #define MIDDLE     64
 #define ROW_MIN    9
 #define ROW_MAX    15
-#define LABEL_SIZE 11
+#define LABEL_SIZE 12
 
 struct WaveView {
     View* view;
@@ -169,17 +169,21 @@ static void wave_view_draw(Canvas* canvas, void* context) {
         canvas_draw_dot(canvas, trigger, TOP);
     }
 
-    // Labels on top, the selected one inverted
+    // Labels in a column of their own, the selected one inverted
+    canvas_set_color(canvas, ColorWhite);
+    canvas_draw_box(canvas, 0, TOP, LABEL_SIZE + 1, BOTTOM - TOP);
     for(uint8_t row = 0; row < rows; row++) {
         const uint8_t index = model->first + row;
-        const int32_t top = TOP + row * height + 1;
+        const int32_t top = TOP + row * height;
         const bool selected = index == model->selected;
-        canvas_set_color(canvas, selected ? ColorBlack : ColorWhite);
-        canvas_draw_box(canvas, 0, top, LABEL_SIZE, 8);
-        canvas_set_color(canvas, selected ? ColorWhite : ColorBlack);
-        canvas_draw_str(canvas, 0, top + 7, bench_pin_names[model->channels[index]]);
         canvas_set_color(canvas, ColorBlack);
+        if(selected) {
+            canvas_draw_box(canvas, 0, top, LABEL_SIZE, 9);
+            canvas_set_color(canvas, ColorWhite);
+        }
+        canvas_draw_str(canvas, 1, top + 8, bench_pin_names[model->channels[index]]);
     }
+    canvas_set_color(canvas, ColorBlack);
 
     if(model->decoded->decoder) {
         draw_notes(canvas, model);

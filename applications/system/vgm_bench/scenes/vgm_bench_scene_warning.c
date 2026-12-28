@@ -15,7 +15,7 @@ void vgm_bench_scene_warning_on_enter(void* context) {
     dialog_ex_set_header(dialog, "3.3 V signals only!", 64, 2, AlignCenter, AlignTop);
     dialog_ex_set_text(
         dialog,
-        "5 V or RS-232 on the module's\npins destroys it. Connect the\ngrounds first.",
+        "5 V or RS-232 on its pins\ndestroys the module. Connect\nthe grounds first.",
         64,
         31,
         AlignCenter,

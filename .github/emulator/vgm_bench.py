@@ -24,6 +24,7 @@ import runpy
 import subprocess
 import sys
 import tempfile
+import time
 
 import vgm_v2
 
@@ -229,6 +230,8 @@ class BenchModel:
         found = []
         for channel, line in enumerate(self.lines):
             bit = 1 << channel
+            if not (mask | rising | falling | either) & bit:
+                continue
             if mask & bit and line.level(begin) == (levels >> channel & 1):
                 found.append(begin)
             for at, level in line.edges(begin, begin + 3):
@@ -299,6 +302,8 @@ class BenchModel:
         out = bytearray()
         while self.packed and len(out) + 7 < vgm_v2.MAX_PAYLOAD - 4:
             out += self.packed.pop(0)
+        if not self.packed:
+            self.log("bench: all read")
         return part.to_bytes(2, "little") + bytes([bool(self.packed)]) + out
 
     def free(self, _):
@@ -464,7 +469,14 @@ def checks(firmware, shots=None, golden=False):
     taken = itertools.count(1)
 
     def press(*keys, hold=False):
-        bench.fe("press", *(("--hold", 700) if hold else ()), *keys)
+        bench.fe("press", *(("--hold", 370) if hold else ()), *keys)
+        time.sleep(0.3)  # for what they start
+
+    def captured(count):
+        """The capture was read to its end, for the count-th time"""
+        ok = base.wait_for(lambda: vgm.out.count("bench: all read") >= count, 20)
+        time.sleep(0.5)
+        return ok
 
     def shot(name):
         if shots:
@@ -532,6 +544,7 @@ def checks(firmware, shots=None, golden=False):
             new("bench: capture 0xf at 1000000 for 50000, 5000 before the trigger"),
             vgm.out,
         )
+        check("... and comes back", captured(2), vgm.out)
         screen("wave-all", "the whole capture shows")
         press("ok")
         shot("wave-menu")
@@ -545,7 +558,7 @@ def checks(firmware, shots=None, golden=False):
         screen("wave-mark", "edges, a mark and the time from it")
 
         # Save it, and read the file
-        press("ok", "down", "down", "down", "ok")
+        press("ok", "down", "ok")
         shot("saved")
         press("ok", "back")
         folder = "/ext/apps_data/vgm_bench/captures"
@@ -567,7 +580,7 @@ def checks(firmware, shots=None, golden=False):
             )
 
         # Decoders come in the order of their names: 1-Wire, I2C, SPI, UART
-        press("ok", *["up"] * 3, "ok")
+        press("ok", *["up"] * 3, "ok")  # the menu remembers Save
         shot("decoders")
         press("up", "ok")
         shot("uart-setup")
@@ -580,7 +593,7 @@ def checks(firmware, shots=None, golden=False):
         shot("i2c-setup")
         press("down", "right", "down", "right", "up", "up", "ok")
         screen("i2c-list", "the I2C decoder lists address and data")
-        press("back", "back", "back", "back")
+        press("back", "back", "back")
 
         # Generator: 5 kHz on 23, read back
         press("down", "down", "ok")
@@ -599,9 +612,10 @@ def checks(firmware, shots=None, golden=False):
         )
         press("ok", "back", "back")
         press("up", "up", "ok", "ok")
-        check("a second capture", new("bench: capture 0xf at 1000000", 2), vgm.out)
-        press("ok", "ok", "ok", "ok")
-        shot("read-back")
+        check("a second capture", captured(3), vgm.out)
+        press("ok", "ok")
+        press("down", "down", "ok", "ok")
+        screen("read-back", "the analyzer reads the message that the generator sends")
         press("back", "back", "back")
 
         # The scope
