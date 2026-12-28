@@ -201,6 +201,8 @@ def make_module():
             return result is None, result or b""
 
     class VgmV2(v.Vgm):
+        offered = TASKS
+
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
             self.jobs.breakout.log = self.jobs.breakout.bus.log = self.log
@@ -215,7 +217,7 @@ def make_module():
             super().handshake(rate)
             self.held = 0
             self.events = set()
-            tasks = sum(1 << t for t in TASKS)
+            tasks = sum(1 << t for t in self.offered)
             hello = (
                 bytes([2, 1, 0, 0])
                 + tasks.to_bytes(4, "little")

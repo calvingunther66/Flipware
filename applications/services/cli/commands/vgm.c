@@ -1,4 +1,5 @@
 #include "../cli_main_commands.h"
+#include "vgm_la.h"
 
 #include <furi.h>
 #include <coproc/coproc.h>
@@ -26,6 +27,7 @@ static void coproc_cli_print_usage(void) {
            "vgm spi <sck> <mosi> <miso> <cs> <mode> <Hz> <bytes to read> [byte to write]...\r\n"
            "vgm uart <tx> <rx> <baud>\r\n"
            "vgm release <pin>\r\n"
+           "vgm la [samples per second] [samples]\r\n"
            "  pin: 16, 17, 21-29 (ADC: 26-29; I2C: 16/17, 22/23, 24/25, 26/27, 28/29)\r\n"
            "  Numbers can be decimal or 0x.. ; a pin that SPI doesn't use is -\r\n");
 }
@@ -495,6 +497,8 @@ static void coproc_cli(PipeSide* pipe, FuriString* args, void* context) {
         coproc_cli_gpio(pipe, args);
     } else if(furi_string_cmp_str(cmd, "info") == 0) {
         coproc_cli_info();
+    } else if(furi_string_cmp_str(cmd, "la") == 0) {
+        coproc_cli_la(pipe, args);
     } else {
         coproc_cli_bus(pipe, furi_string_get_cstr(cmd), args);
     }

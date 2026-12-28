@@ -1,0 +1,46 @@
+App(
+    appid="vgm_bench",
+    name="VGM Bench",
+    apptype=FlipperAppType.EXTERNAL,
+    entry_point="vgm_bench_app",
+    requires=["gui"],
+    stack_size=4 * 1024,
+    sources=["*.c", "!plugins"],
+    fap_icon="vgm_bench_10px.png",
+    fap_category="GPIO",
+    fap_author="Flipware",
+    fap_version="1.0",
+    fap_description="Logic analyzer, scope and signal generator with the Video Game Module",
+)
+
+App(
+    appid="bench_uart",
+    apptype=FlipperAppType.PLUGIN,
+    entry_point="bench_uart_ep",
+    requires=["vgm_bench"],
+    sources=["plugins/uart.c"],
+)
+
+App(
+    appid="bench_i2c",
+    apptype=FlipperAppType.PLUGIN,
+    entry_point="bench_i2c_ep",
+    requires=["vgm_bench"],
+    sources=["plugins/i2c.c"],
+)
+
+App(
+    appid="bench_spi",
+    apptype=FlipperAppType.PLUGIN,
+    entry_point="bench_spi_ep",
+    requires=["vgm_bench"],
+    sources=["plugins/spi.c"],
+)
+
+App(
+    appid="bench_one_wire",
+    apptype=FlipperAppType.PLUGIN,
+    entry_point="bench_one_wire_ep",
+    requires=["vgm_bench"],
+    sources=["plugins/one_wire.c"],
+)
