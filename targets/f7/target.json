@@ -25,7 +25,6 @@
         "stm32wb",
         "hwdrivers",
         "fatfs",
-        "subghz",
         "toolbox",
         "digital_signal",
         "uzlib",

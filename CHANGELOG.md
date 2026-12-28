@@ -60,6 +60,7 @@ tag with no section of its own fails the release job.
 - Sub-GHz: `subghz decode_raw` on the USB CLI no longer reboots the Flipper with "out of memory" (#214)
 
 ### Updated
+- Sub-GHz: the Sub-GHz library is now loaded into internal flash when it is first needed and shares that place with NFC, which frees about 61 KB of flash. Going from an NFC app to a Sub-GHz app or back shows a short loading screen (#691)
 - Sub-GHz: the app and its bundles are built without long calls, which leaves about 4 KB more RAM while the app is open (#687)
 - Build: every pull request now runs two more emulator checks, `ram` (free heap in the big apps and Sub-GHz Read with a phone connected) and `subghz` (Read decodes recorded remotes and sends one back) (#687)
 - NFC: the NFC library is now loaded from the SD card into internal flash when it is first needed, like 125 kHz RFID, which frees flash for new features. Loads survive a power loss, are counted against flash wear, and an app says why its library can't be loaded (#686)
