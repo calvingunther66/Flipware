@@ -151,7 +151,7 @@ static void subghz_scene_signal_settings_show_save_error(SubGhz* subghz) {
     popup_set_timeout(popup, 1500);
     popup_enable_timeout(popup);
     signal_settings_view = SignalSettingsViewSaveErrorPopup;
-    view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdPopup);
+    subghz_switch_to_view(subghz, SubGhzViewIdPopup);
 }
 
 static bool
@@ -362,7 +362,7 @@ void subghz_scene_signal_settings_variable_item_list_enter_callback(void* contex
             100000,
             999999);
         signal_settings_view = SignalSettingsViewNumberInput;
-        view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdNumberInput);
+        subghz_switch_to_view(subghz, SubGhzViewIdNumberInput);
     } else if(index == SignalSettingsIndexEditCounter) {
         submenu_called = SignalSettingsIndexEditCounter;
         furi_string_printf(
@@ -382,7 +382,7 @@ void subghz_scene_signal_settings_variable_item_list_enter_callback(void* contex
             cnt_byte_ptr,
             cnt_byte_count);
         signal_settings_view = SignalSettingsViewByteInput;
-        view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdByteInput);
+        subghz_switch_to_view(subghz, SubGhzViewIdByteInput);
     } else if(index == SignalSettingsIndexEditButton) {
         submenu_called = SignalSettingsIndexEditButton;
         furi_string_printf(
@@ -402,7 +402,7 @@ void subghz_scene_signal_settings_variable_item_list_enter_callback(void* contex
             btn_byte_ptr,
             btn_byte_count);
         signal_settings_view = SignalSettingsViewByteInput;
-        view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdByteInput);
+        subghz_switch_to_view(subghz, SubGhzViewIdByteInput);
     }
 }
 
@@ -587,7 +587,7 @@ void subghz_scene_signal_settings_on_enter(void* context) {
 
     furi_string_free(tmp_text);
 
-    view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdVariableItemList);
+    subghz_switch_to_view(subghz, SubGhzViewIdVariableItemList);
 }
 
 bool subghz_scene_signal_settings_on_event(void* context, SceneManagerEvent event) {
@@ -652,8 +652,7 @@ bool subghz_scene_signal_settings_on_event(void* context, SceneManagerEvent even
             if(subghz_scene_signal_settings_update_frequency(subghz, frequency)) {
                 subghz_scene_signal_settings_set_frequency_item(freq_item, setting, frequency);
                 signal_settings_view = SignalSettingsViewList;
-                view_dispatcher_switch_to_view(
-                    subghz->view_dispatcher, SubGhzViewIdVariableItemList);
+                subghz_switch_to_view(subghz, SubGhzViewIdVariableItemList);
             } else {
                 subghz_scene_signal_settings_set_frequency_item(
                     freq_item, setting, prev_frequency);
@@ -677,35 +676,34 @@ bool subghz_scene_signal_settings_on_event(void* context, SceneManagerEvent even
             popup_set_timeout(popup, 1500);
             popup_enable_timeout(popup);
             signal_settings_view = SignalSettingsViewPopup;
-            view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdPopup);
+            subghz_switch_to_view(subghz, SubGhzViewIdPopup);
             return true;
         } else if(event.event == SubGhzCustomEventNumberInputRetry) {
             // Back may have closed the popup before this event arrived
             if(signal_settings_view == SignalSettingsViewPopup) {
                 signal_settings_view = SignalSettingsViewNumberInput;
-                view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdNumberInput);
+                subghz_switch_to_view(subghz, SubGhzViewIdNumberInput);
             }
             return true;
         } else if(event.event == SubGhzCustomEventSignalSettingsSaveErrorDone) {
             // Back may have closed the popup before this event arrived
             if(signal_settings_view == SignalSettingsViewSaveErrorPopup) {
                 signal_settings_view = SignalSettingsViewList;
-                view_dispatcher_switch_to_view(
-                    subghz->view_dispatcher, SubGhzViewIdVariableItemList);
+                subghz_switch_to_view(subghz, SubGhzViewIdVariableItemList);
             }
             return true;
         }
     } else if(event.type == SceneManagerEventTypeBack) {
         if(signal_settings_view == SignalSettingsViewPopup) {
             signal_settings_view = SignalSettingsViewNumberInput;
-            view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdNumberInput);
+            subghz_switch_to_view(subghz, SubGhzViewIdNumberInput);
             return true;
         } else if(
             signal_settings_view == SignalSettingsViewSaveErrorPopup ||
             signal_settings_view == SignalSettingsViewNumberInput ||
             signal_settings_view == SignalSettingsViewByteInput) {
             signal_settings_view = SignalSettingsViewList;
-            view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdVariableItemList);
+            subghz_switch_to_view(subghz, SubGhzViewIdVariableItemList);
             return true;
         }
     }

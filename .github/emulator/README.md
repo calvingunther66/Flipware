@@ -11,13 +11,15 @@ with the Flipper Zero board), and runs these checks, each in its own job with a
 | `emulator / emulator (smoke)` | `scripts/smoke_test.py` | boots, SD card, buttons, screen, USB CLI, IR, Sub-GHz, RFID, iButton, NFC, reboot |
 | `emulator / emulator (update)` | `scripts/update_check.py` | an update package installs through the firmware's updater |
 | `emulator / emulator (vgm)` | `scripts/vgm_check.py --coproc` | the Video Game Module link and Flipware's coprocessor offload |
-| `emulator / emulator (vgm2)` | `vgm_v2.py` (in this folder) | version 2 of the coprocessor protocol: hello, windows, events, a module that restarts. FlipperEmu's own module speaks version 1 |
+| `emulator / emulator (vgm2)` | `vgm_v2.py` (in this folder) | version 2 of the coprocessor protocol: hello, windows, events, buses on the breakout pins (from the CLI, a script and the GPIO app), a module that restarts. FlipperEmu's own module speaks version 1 |
 | `emulator / emulator (bench)` | `vgm_bench.py` (in this folder) | the VGM Bench app and `vgm la` with a modelled bench: captures, waveform, decoders, VCD file, scope, generator. The screens are compared with `vgm_bench_screens/`; after a wanted change, `--golden` writes them anew and `--shots DIR` keeps pictures |
 | `emulator / emulator (ble)` | `scripts/ble_check.py` | the radio stack starts, a phone pairs, RPC over BLE |
 | `emulator / emulator (uart)` | `scripts/uart_check.py` | the header's serial ports and the expansion link |
 | `emulator / emulator (lock)` | `scripts/lock_check.py` | a module on the expansion port cannot unlock a PIN-locked Flipper |
 | `emulator / emulator (slots)` | `slots_check.py` (in this folder) | NFC and RFID load into flash when needed, and again after damage, a bad SD card or a power loss halfway; see `documentation/ModuleSlots.md` |
 | `emulator / emulator (fwbugs)` | `scripts/fwbugs_check.py` | the storage RPC, the ISO14443-3B dump and the NFC app's exit survive the inputs that used to crash them (FW-01, FW-02, FW-06; its FW-04/19 fuzz run is off until FW-05 is fixed; see `documentation/FirmwareBugTriage.md`) |
+| `emulator / emulator (ram)` | this repository's `scripts/ram_headroom_check.py` | free heap at idle, in Sub-GHz, NFC, Bad KB and an SD app, and Sub-GHz Read with a phone connected keeps 10 KB and lives through 56 signals (see `documentation/RamHeadroom.md`) |
+| `emulator / emulator (subghz)` | this repository's `scripts/subghz_read_check.py` | Sub-GHz Read decodes the unit tests' recorded remotes at 433, 315 and 868 MHz, and a received signal opens, is sent and leaves Read working (see `documentation/SubGhzPlugins.md`) |
 
 Make a job a required check in the `dev` ruleset only after several green runs, and
 use the name in the table exactly: a required name that never reports blocks every pull

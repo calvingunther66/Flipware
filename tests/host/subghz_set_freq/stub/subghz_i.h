@@ -94,6 +94,8 @@ VariableItemList* subghz_get_variable_item_list(SubGhz* subghz);
 NumberInput* subghz_get_number_input(SubGhz* subghz);
 Popup* subghz_get_popup(SubGhz* subghz);
 void subghz_release_lazy_view(SubGhz* subghz, SubGhzViewId view_id);
+#define subghz_switch_to_view(subghz, view_id) \
+    view_dispatcher_switch_to_view((subghz)->view_dispatcher, view_id)
 void subghz_file_name_clear(SubGhz* subghz);
 
 VariableItem* variable_item_list_add(

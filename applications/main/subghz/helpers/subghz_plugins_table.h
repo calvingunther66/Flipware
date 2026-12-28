@@ -12,8 +12,15 @@ typedef struct {
     const char* id;
     /** File name in the app's assets, plugins folder */
     const char* file;
+    /** The same bundle without its encoders, for receiving; NULL when there is no such file */
+    const char* file_rx;
     /** Modulation the bundle's protocols are for */
     SubGhzProtocolFlag modulation;
+    /**
+     * Bands its transmitters use, see subghz_plugins_band(). Only a load order: a bundle for
+     * another band is loaded too, after the ones for this band, while there is memory.
+     */
+    SubGhzProtocolFlag bands;
     /** Names of the protocols in the bundle (the `name` of their SubGhzProtocol) */
     const char* const* protocol_names;
     size_t protocol_count;

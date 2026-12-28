@@ -71,7 +71,7 @@ void subghz_scene_transmitter_on_enter(void* context) {
         subghz->subghz_transmitter, subghz_scene_transmitter_callback, subghz);
 
     subghz->state_notifications = SubGhzNotificationStateIDLE;
-    view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdTransmitter);
+    subghz_switch_to_view(subghz, SubGhzViewIdTransmitter);
 
     // Auto send and exit with favorites
     if(subghz->fav_timeout) {

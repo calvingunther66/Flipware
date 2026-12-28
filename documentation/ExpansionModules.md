@@ -151,7 +151,7 @@ The `Coprocessor chunk` contents SHALL have the following packed little-endian s
 | `0x04`      | `CoprocTaskGpio`                 | Remote VGM breakout GPIO expander (3-byte records; no fallback).    |
 | `0x05`      | `CoprocTaskEvents`               | Say which events are wanted (see below); its events: job progress.  |
 | `0x06`      | `CoprocTaskMotion`               | Reserved: motion sensor events.                                     |
-| `0x07`      | `CoprocTaskBus`                  | Reserved: I2C, SPI, UART and PWM on the breakout.                   |
+| `0x07`      | `CoprocTaskBus`                  | PWM, I2C, SPI and a UART on the breakout (no fallback, see below).  |
 | `0x08`      | `CoprocTaskBench`                | Reserved: measuring on the breakout.                                |
 | `0x09`      | `CoprocTaskDesktop`              | Reserved: the VGM desktop.                                          |
 | `0xFF`      | `COPROC_TASK_HELLO`              | Module capability hello announcement (protocol v2).                 |
@@ -193,8 +193,38 @@ The module sends only what is asked for: a `CoprocTaskEvents` job has a 4-byte m
 | `0x03`      | Keys and mouse from the VGM desktop's viewer, in the records that `CoprocTaskHidInject` takes.   |
 | `0x04`      | Pin edges, 6 bytes each: pin, level after it, time in µs (`uint32_t`). Pin `0xFF`: some were lost. |
 | `0x05`      | Progress of a job: `job_id` (`uint16_t`), percent (`uint8_t`).                                  |
+| `0x07`      | What the breakout's UART received: `0x40`, `1` if bytes were lost before these, bytes.          |
 
 `vgm gpio 16 watch` on the CLI shows a pin's edges as they come, and `vgm info` what the module's hello said.
+
+#### Bus expander
+
+`CoprocTaskBus` puts PWM, I2C, SPI and a UART on the module's breakout pins (RP2040 GPIO 16, 17 and 21 to 29, 3.3 V only). A job is one record or more of `[op: uint8_t][size: uint16_t][payload]`, and its result has a record of `[status: uint8_t][size: uint16_t][data]` for each, in the same order. A record that is refused doesn't stop the ones after it. Numbers are little-endian.
+
+| `op`   | Name         | Payload                                                                                    | Data                      |
+|--------|--------------|--------------------------------------------------------------------------------------------|---------------------------|
+| `0x00` | Release      | pin                                                                                        |                           |
+| `0x10` | PWM          | pin, Hz (`uint32_t`), duty from 0 to 10000 (`uint16_t`)                                    | actual Hz (`uint32_t`)    |
+| `0x20` | I2C open     | SDA, SCL, Hz (`uint32_t`)                                                                  | bus, actual Hz (`uint32_t`) |
+| `0x21` | I2C transfer | bus, address, bytes to read (`uint16_t`), timeout in 10 ms (`uint8_t`), bytes to write     | bytes read                |
+| `0x22` | I2C scan     | bus                                                                                        | addresses that answer     |
+| `0x30` | SPI open     | SCK, MOSI, MISO, CS (`0xFF`: none), mode, Hz (`uint32_t`)                                  | actual Hz (`uint32_t`)    |
+| `0x31` | SPI transfer | flags (bit 0: leave CS low, bit 1: return what comes in during the write), bytes to read (`uint16_t`), bytes to write | bytes read |
+| `0x40` | UART open    | TX, RX, baud (`uint32_t`)                                                                  | actual baud (`uint32_t`)  |
+| `0x41` | UART write   | bytes                                                                                      | bytes taken (`uint16_t`)  |
+
+The statuses are `0` for good, and else `1` this pin can't do that, `2` unknown op, `3` bad argument, `4` another bus has the pin, `5` the bus isn't open, `6` no I2C device answered, `7` the I2C bus hangs, `8` no PIO or DMA left in the module, `9` the pin that shares the PWM frequency has another one.
+
+- **I2C** needs SDA on an even pin and SCL on the next: 16/17, 24/25 or 28/29 for one bus, 22/23 or 26/27 for the other. The module's pull-ups are weak, so long wires need resistors.
+- **SPI and the UART** work on any pins, and there is one of each.
+- **PWM** works on all pins but 24 and 25. 16/17, 22/23, 26/27 and 28/29 share a frequency.
+- Setting a pin's mode with `CoprocTaskGpio` closes the bus that it is on.
+
+`applications/services/coproc/coproc_bus.h` has a function for each. Without writing an app, there are three ways to use the pins:
+
+- **CLI:** `vgm i2c 16 17 scan`, `vgm i2c 16 17 read 0x76 0xD0 1`, `vgm spi`, `vgm pwm`, `vgm uart` and `vgm release`. `vgm` alone lists them all.
+- **JavaScript:** `require("vgm")` has `i2c()`, `spi()`, `uart()`, `pwm()`, and `gpioWatch()` for edges.
+- **GPIO app:** "Video Game Module" shows and sets the pins and scans for I2C devices. It also says whether the module's firmware is up to date.
 
 ## Communication flow
 

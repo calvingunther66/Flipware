@@ -56,7 +56,7 @@ void subghz_scene_set_seed_on_enter(void* context) {
     byte_input_set_header_text(byte_input, "Enter SEED in hex");
     byte_input_set_result_callback(
         byte_input, subghz_scene_set_seed_byte_input_callback, NULL, subghz, byte_ptr, byte_count);
-    view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdByteInput);
+    subghz_switch_to_view(subghz, SubGhzViewIdByteInput);
 }
 
 bool subghz_scene_set_seed_on_event(void* context, SceneManagerEvent event) {

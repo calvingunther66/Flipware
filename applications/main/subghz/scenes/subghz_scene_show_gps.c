@@ -52,7 +52,7 @@ void subghz_scene_show_gps_on_enter(void* context) {
         furi_timer_start(subghz->gps->timer, 1000);
     }
 
-    view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdWidget);
+    subghz_switch_to_view(subghz, SubGhzViewIdWidget);
 }
 
 bool subghz_scene_show_gps_on_event(void* context, SceneManagerEvent event) {

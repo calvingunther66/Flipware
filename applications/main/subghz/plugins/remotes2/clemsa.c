@@ -1,4 +1,5 @@
 #include "clemsa.h"
+#include "../subghz_plugin_encoder.h"
 
 #include <lib/subghz/blocks/const.h>
 #include <lib/subghz/blocks/decoder.h>
@@ -82,7 +83,7 @@ const SubGhzProtocol subghz_protocol_clemsa = {
             SubGhzProtocolFlag_Load | SubGhzProtocolFlag_Save | SubGhzProtocolFlag_Send,
 
     .decoder = &subghz_protocol_clemsa_decoder,
-    .encoder = &subghz_protocol_clemsa_encoder,
+    .encoder = SUBGHZ_PLUGIN_ENCODER(subghz_protocol_clemsa_encoder),
 };
 
 void* subghz_protocol_encoder_clemsa_alloc(SubGhzEnvironment* environment) {

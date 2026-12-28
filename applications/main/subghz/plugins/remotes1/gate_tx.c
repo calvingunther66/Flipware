@@ -1,4 +1,5 @@
 #include "gate_tx.h"
+#include "../subghz_plugin_encoder.h"
 
 #include <lib/subghz/blocks/const.h>
 #include <lib/subghz/blocks/decoder.h>
@@ -67,7 +68,7 @@ const SubGhzProtocol subghz_protocol_gate_tx = {
             SubGhzProtocolFlag_Load | SubGhzProtocolFlag_Save | SubGhzProtocolFlag_Send,
 
     .decoder = &subghz_protocol_gate_tx_decoder,
-    .encoder = &subghz_protocol_gate_tx_encoder,
+    .encoder = SUBGHZ_PLUGIN_ENCODER(subghz_protocol_gate_tx_encoder),
 };
 
 void* subghz_protocol_encoder_gate_tx_alloc(SubGhzEnvironment* environment) {

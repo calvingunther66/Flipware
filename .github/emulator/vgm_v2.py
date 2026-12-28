@@ -27,25 +27,151 @@ import zlib
 ROOT = pathlib.Path(os.environ.get("FLIPPEREMU_HOME", os.getcwd())).resolve()
 sys.path.insert(0, str(ROOT / "scripts"))
 
-HELLO_TASK, TASK_HID, TASK_GPIO, TASK_EVENTS = 0xFF, 3, 4, 5
+HELLO_TASK, TASK_HID, TASK_GPIO, TASK_EVENTS, TASK_BUS = 0xFF, 3, 4, 5, 7
+TASKS = (0, 1, 2, TASK_HID, TASK_GPIO, TASK_EVENTS, TASK_BUS)
 OP_EDGE = 4
 WINDOW = 8
 MAX_PAYLOAD = 4096
+
+
+class Bus:
+    """Task 7, as app/coproc_bus.h of the VGM firmware has it, with things on it:
+    an I2C sensor (0x48) and a memory (0x50) on pins 16 and 17, an SPI flash
+    that knows its ID on any pins, and a UART whose TX goes to its RX."""
+
+    BREAKOUT = (16, 17, *range(21, 30))
+    OK, BAD_PIN, BAD_OP, BAD_ARG, PIN_BUSY, NOT_OPEN, NO_ACK = range(7)
+    PAIR_FREQ = 9
+
+    def __init__(self):
+        self.owner = {}  # pin: which bus has it
+        self.pwm = {}  # pin: Hz
+        self.received = []  # events of the UART
+        self.memory = {0x48: bytearray(256), 0x50: bytearray(256)}
+        self.memory[0x48][0:2] = bytes([0x19, 0x80])  # 25.5 degrees
+        self.pointer = dict.fromkeys(self.memory, 0)
+
+    def log(self, text):
+        pass
+
+    def release(self, pin):
+        bus = self.owner.get(pin)
+        self.pwm.pop(pin, None)
+        self.owner = {p: b for p, b in self.owner.items() if b != bus}
+
+    def take(self, bus, pins):
+        if any(p not in self.BREAKOUT for p in pins) or len(set(pins)) != len(pins):
+            return self.BAD_PIN
+        if any(self.owner.get(p, bus) != bus for p in pins):
+            return self.PIN_BUSY
+        self.owner = {p: b for p, b in self.owner.items() if b != bus}
+        for p in pins:
+            self.owner[p] = bus
+        return self.OK
+
+    def record(self, op, data):
+        def number(at, size=4):
+            return int.from_bytes(data[at : at + size], "little")
+
+        if op == 0x00 and len(data) == 1:
+            if data[0] not in self.BREAKOUT:
+                return self.BAD_PIN, b""
+            self.release(data[0])
+            return self.OK, b""
+        if op == 0x10 and len(data) == 7:
+            pin, hz = data[0], number(1)
+            if pin in (24, 25):
+                return self.BAD_PIN, b""
+            if not hz or number(5, 2) > 10000:
+                return self.BAD_ARG, b""
+            if pin != 21 and self.pwm.get(pin ^ 1, hz) != hz:
+                return self.PAIR_FREQ, b""
+            status = self.take(f"pwm{pin}", [pin])
+            if status == self.OK:
+                self.pwm[pin] = hz
+            return status, data[1:5] if status == self.OK else b""
+        if op == 0x20 and len(data) == 6:
+            sda, scl = data[0], data[1]
+            if sda % 2 or scl != sda + 1:
+                return self.BAD_PIN, b""
+            bus = sda // 2 % 2
+            status = self.take(f"i2c{bus}", [sda, scl])
+            return status, bytes([bus]) + data[2:6] if status == self.OK else b""
+        if op in (0x21, 0x22) and data:
+            pins = [p for p, b in self.owner.items() if b == f"i2c{data[0]}"]
+            if not pins:
+                return self.NOT_OPEN, b""
+            here = self.memory if 16 in pins else {}
+            if op == 0x22:
+                self.log(f"I2C scan on {min(pins)}")
+                return self.OK, bytes(here)
+            if len(data) < 5 or not (number(2, 2) or data[5:]):
+                return self.BAD_ARG, b""
+            memory = here.get(data[1])
+            if memory is None:
+                return self.NO_ACK, b""
+            at = self.pointer[data[1]]
+            if data[5:]:
+                at = data[5]
+                for byte in data[6:]:
+                    memory[at % 256] = byte
+                    at += 1
+            out = bytes(memory[(at + i) % 256] for i in range(number(2, 2)))
+            self.pointer[data[1]] = (at + len(out)) % 256
+            return self.OK, out
+        if op == 0x30 and len(data) == 9:
+            if data[4] > 3 or data[0] == 0xFF:
+                return self.BAD_ARG, b""
+            status = self.take("spi", [p for p in data[:4] if p != 0xFF])
+            return status, data[5:9] if status == self.OK else b""
+        if op == 0x31 and len(data) >= 3:
+            if "spi" not in self.owner.values():
+                return self.NOT_OPEN, b""
+            out = data[3:] if data[0] & 2 else b""
+            answer = bytes([0xEF, 0x40, 0x18]) if data[3:4] == b"\x9f" else b""
+            return self.OK, out + (answer + bytes(number(1, 2)))[: number(1, 2)]
+        if op == 0x40 and len(data) == 6:
+            status = self.take("uart", [data[0], data[1]])
+            return status, data[2:6] if status == self.OK else b""
+        if op == 0x41 and data:
+            if "uart" not in self.owner.values():
+                return self.NOT_OPEN, b""
+            self.received.append(data)
+            return self.OK, len(data).to_bytes(2, "little")
+        return self.BAD_OP, b""
+
+    def run(self, data):
+        out = b""
+        while data:
+            size = int.from_bytes(data[1:3], "little")
+            if len(data) < 3 + size:
+                return None
+            status, answer = self.record(data[0], data[3 : 3 + size])
+            out += bytes([status]) + len(answer).to_bytes(2, "little") + answer
+            data = data[3 + size :]
+        return out
 
 
 def make_module():
     """fe_vgm with a version 2 Vgm and Jobs in it."""
     import fe_vgm as v
 
-    v.TASKS.update({TASK_EVENTS: "events", HELLO_TASK: "hello"})
+    v.TASKS.update({TASK_EVENTS: "events", HELLO_TASK: "hello", TASK_BUS: "bus"})
 
     class BreakoutV2(v.Breakout):
         def __init__(self, hold=None):
             super().__init__(hold)
             self.edges = {}
             self.pending = []
+            self.bus = Bus()
+            self.log = lambda text: None
 
         def record(self, op, pin, arg):
+            if op == 0 and pin in v.BREAKOUT and arg < 4:
+                mode = ("input", "output", "pull-up", "pull-down")[arg]
+                self.log(f"GPIO {pin}: {mode}")
+            if op == 1:
+                self.log(f"GPIO {pin}: set to {arg}")
             if op == OP_EDGE and pin in v.BREAKOUT:
                 if arg > 3:
                     return v.G_BAD_ARG, 0
@@ -61,11 +187,25 @@ def make_module():
                 )
             return result
 
+        def run(self, data):
+            for i in range(0, len(data) - 2, 3):
+                if data[i] == 0:  # a pin's mode: it leaves its bus
+                    self.bus.release(data[i + 1])
+            return super().run(data)
+
+    class JobsV2(v.Jobs):
+        def run(self, task, data):
+            if task != TASK_BUS:
+                return super().run(task, data)
+            result = self.breakout.bus.run(data)
+            return result is None, result or b""
+
     class VgmV2(v.Vgm):
-        offered = (0, 1, 2, TASK_HID, TASK_GPIO, TASK_EVENTS)
+        offered = TASKS
 
         def __init__(self, *args, **kwargs):
             super().__init__(*args, **kwargs)
+            self.jobs.breakout.log = self.jobs.breakout.bus.log = self.log
             self.held = 0  # chunks of a job that are not confirmed yet
             self.most_held = 0
             self.result_window = {}
@@ -104,7 +244,7 @@ def make_module():
             if task == TASK_EVENTS and flags & v.LAST:
                 self.events = {
                     t
-                    for t in (TASK_HID, TASK_GPIO)
+                    for t in (TASK_HID, TASK_GPIO, TASK_BUS)
                     if int.from_bytes(payload, "little") >> t & 1
                 }
                 mask = sum(1 << t for t in self.events)
@@ -159,6 +299,11 @@ def make_module():
                 else:
                     self.log(f"result {job} was refused")
             breakout = self.jobs.breakout
+            while TASK_BUS in self.events and breakout.bus.received:
+                data = bytes([0x40, 0]) + breakout.bus.received.pop(0)
+                self.event_id = self.event_id % 0xFFFF + 1
+                if not self._chunks(self.event_id, TASK_BUS, v.REQUEST, data, 1):
+                    self.events.discard(TASK_BUS)
             if TASK_GPIO in self.events:
                 # Somebody presses a button on pin 22, twice a second
                 now = time.monotonic()
@@ -179,8 +324,58 @@ def make_module():
                         self.events.discard(TASK_GPIO)
                         self.log("events of GPIO are not wanted any more")
 
-    v.Vgm, v.Breakout = VgmV2, BreakoutV2
+    v.Vgm, v.Breakout, v.Jobs = VgmV2, BreakoutV2, JobsV2
     return v
+
+
+SCRIPT = """
+let vgm = require("vgm");
+let hex = function (buf) {
+    let bytes = Uint8Array(buf);
+    let text = "";
+    for (let i = 0; i < bytes.length; i++) text += " " + bytes[i].toString(16);
+    return text;
+};
+let i2c = vgm.i2c(16, 17);
+print("scan", i2c.scan().length, "at", i2c.speed);
+print("sensor" + hex(i2c.writeRead(0x48, [0], 2)));
+print("memory", i2c.write(0x50, [32, 7, 8, 9]), hex(i2c.writeRead(0x50, [32], 3)));
+print("nobody", i2c.isDeviceReady(0x51), i2c.read(0x51, 4) === undefined);
+let spi = vgm.spi({ sck: 21, mosi: 22, miso: 23, cs: 24 });
+print("flash" + hex(spi.writeThenRead([0x9f], 3)), "at", spi.speed);
+print("duplex" + hex(spi.writeRead([1, 2, 3])));
+print("pwm", vgm.pwm(26, 1000, 25));
+let uart = vgm.uart(28, 29, 9600);
+uart.write("over the pins");
+print("uart", uart.readAny(2000), uart.readAny(0) === undefined);
+uart.write([1, 2, 200]);
+print("bytes" + hex(uart.readBytes(3, 2000)));
+vgm.release(16);
+vgm.gpioMode(16, "out");
+vgm.gpioMode(17, "out");
+vgm.gpioWriteMany([16, 17], [true, false]);
+let levels = vgm.gpioReadMany([16, 17]);
+print("levels", levels[0], levels[1]);
+vgm.gpioWatch(22, "rise");
+let edge = vgm.gpioNextEdge(5000);
+print("edge", edge.pin, edge.level, edge.time > 0);
+vgm.gpioWatch(22, "none");
+print("done");
+"""
+SCRIPT_SAYS = (
+    "scan 2 at 100000",
+    "sensor 19 80",
+    "memory true  7 8 9",
+    "nobody false true",
+    "flash ef 40 18 at 1000000",
+    "duplex 1 2 3",
+    "pwm 1000",
+    "uart over the pins true",
+    "bytes 1 2 c8",
+    "levels true false",
+    "edge 22 true true",
+    "done",
+)
 
 
 def module(argv):
@@ -226,7 +421,7 @@ def checks(firmware):
             "`vgm info` has the hello: version, protocol, window, events",
             "Flipware 1.0.0" in out
             and "protocol v2, 2000000 baud, window 8, events yes" in out
-            and "tasks 0x3f, up to 4096 bytes" in out,
+            and "tasks 0xbf, up to 4096 bytes" in out,
             out,
         )
 
@@ -281,7 +476,122 @@ def checks(firmware):
         _, out = bench.fe("cli", "vgm gpio 16 read")
         check("jobs still work after that", "GPIO 16: 1" in out, out)
 
-        check("the link held all the time", "link lost" not in vgm.out, vgm.out)
+        # Buses and PWM, from the CLI
+        _, out = bench.fe("cli", "vgm gpio all")
+        check(
+            "all pins are read with one job",
+            len(re.findall(r"GPIO \d\d: [01]", out)) == 11 and "GPIO 16: 1" in out,
+            out,
+        )
+        _, out = bench.fe(
+            "cli",
+            "vgm i2c 16 17 scan",
+            "vgm i2c 16 17 read 0x48 0 2",
+            "vgm i2c 16 17 write 0x50 0x10 1 2 0xfe",
+            "vgm i2c 16 17 read 0x50 0x10 3",
+            "vgm i2c 16 17 read 0x51 0 1",
+            "vgm i2c 17 22 scan",
+        )
+        check(
+            "I2C: scan, a sensor, a memory, and what isn't there",
+            re.search(r"devices: 2\s+48 50\s", out)
+            and re.search(r"^19 80\s*$", out, re.MULTILINE)
+            and "4 bytes written" in out
+            and re.search(r"^01 02 fe\s*$", out, re.MULTILINE)
+            and "no answer from the I2C device" in out
+            and "this pin can't do that" in out,
+            out,
+        )
+        _, out = bench.fe(
+            "cli",
+            "vgm spi 21 22 23 24 0 1000000 3 0x9f",
+            "vgm pwm 26 1000 12.5",
+            "vgm pwm 27 2000 50",
+            "vgm release 26",
+            "vgm pwm 27 2000 50",
+            "vgm pwm 5 2000 50",
+            "vgm release 27",
+            "vgm pwm 26 2000",
+        )
+        check(
+            "SPI: the flash's ID", re.search(r"^ef 40 18\s*$", out, re.MULTILINE), out
+        )
+        check(
+            "PWM: a pair shares its frequency until a pin is released",
+            "GPIO 26: 1000 Hz, 12.50 %" in out
+            and "another PWM frequency" in out
+            and out.count("GPIO 27: 2000 Hz, 50.00 %") == 1
+            and "this pin can't do that" in out
+            and "Usage:" in out,
+            out,
+        )
+        monitor = Monitor(str(bench.dir / "monitor.sock"))
+        try:
+            cli = FlipperCli(usb_endpoint(monitor))
+        finally:
+            monitor.close()
+        try:
+            cli.read_until_prompt(15)
+            command = "vgm uart 28 29 115200"
+            _, out = cli.watch(command, "Ctrl.C to stop", timeout=15, stop=False)
+            cli.write(b"hello, pins")
+            found, out = cli.watch(None, "hello, pins", timeout=15)
+        finally:
+            cli.close()
+        check("UART: what is typed comes back over the pins", found, out)
+
+        # The GPIO app: "Video Game Module" is the last line of its menu
+        shots = bench.dir / "screens"
+        shots.mkdir(exist_ok=True)
+
+        def press(name, *keys):
+            bench.fe("press", *keys)
+            time.sleep(0.5)
+            bench.fe("shot", shots / f"{name}.png")
+
+        hellos = vgm.out.count("hello confirmed")
+        bench.fe("cli", "loader open GPIO")
+        time.sleep(1)
+        press("gpio", "up", "ok")
+        base.wait_for(lambda: vgm.out.count("hello confirmed") > hellos, 20)
+        check(
+            "GPIO app: the link is back for the module's screen",
+            vgm.out.count("hello confirmed") > hellos,
+            vgm.out,
+        )
+        time.sleep(1)
+        press("vgm", "down")
+        press("pins", "ok")
+        press("output", "right", "up", "ok")
+        check(
+            "GPIO app: a pin is made an output and set",
+            vgm.said("GPIO 17: output", 5) and vgm.said("GPIO 17: set to 1", 5),
+            vgm.out,
+        )
+        press("vgm-again", "back")
+        check(
+            "GPIO app: it is an input again after that",
+            vgm.said("GPIO 17: input", 5),
+            vgm.out,
+        )
+        press("scan", "down", "ok")
+        check("GPIO app: I2C scan", vgm.said("I2C scan on 16", 5), vgm.out)
+        press("firmware", "back", "up", "up", "ok")
+        press("closed", "back", "back", "back", "back")
+        base.wait_for(lambda: vgm.out.count("hello confirmed") > hellos + 1, 20)
+
+        # The same from a script
+        (tmp / "vgm.js").write_text(SCRIPT)
+        bench.fe("push", tmp / "vgm.js", "/ext/vgm.js")
+        _, out = bench.fe("cli", "js /ext/vgm.js")
+        for line in SCRIPT_SAYS:
+            check(f"script: {line}", line in out, out)
+
+        check(
+            "the link was lost only when the GPIO app cut it, twice",
+            vgm.out.count("hello confirmed") == hellos + 2,
+            vgm.out[-4000:],
+        )
 
         # A module that restarts says hello again
         bench.fe("cli", "gpio mode PC1 1")
@@ -291,7 +601,7 @@ def checks(firmware):
         _, out = bench.fe("cli", "vgm info")
         check("the Flipper sees it gone", "not attached" in out, out)
         bench.fe("cli", "gpio set PC1 1")
-        base.wait_for(lambda: vgm.out.count("hello confirmed") >= 2, 20)
+        base.wait_for(lambda: vgm.out.count("hello confirmed") > hellos + 2, 20)
         bench.fe("cli", "gpio mode PC1 0")
         _, out = bench.fe("cli", "vgm info")
         check("RUN high: it says hello again", "Flipware 1.0.0" in out, out + vgm.out)

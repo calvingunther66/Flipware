@@ -421,6 +421,14 @@ void subghz_release_lazy_view(SubGhz* subghz, SubGhzViewId view_id) {
     UNUSED(view_id);
 }
 
+void subghz_switch_to_view(SubGhz* subghz, SubGhzViewId view_id) {
+    view_dispatcher_switch_to_view(subghz->view_dispatcher, view_id);
+}
+
+void subghz_txrx_plugins_load(SubGhzTxRx* instance) {
+    UNUSED(instance);
+}
+
 void subghz_rx_key_state_set(SubGhz* subghz, SubGhzRxKeyState state) {
     subghz->rx_key_state = state;
 }
@@ -605,10 +613,14 @@ uint32_t subghz_history_get_hash_data(SubGhzHistory* instance, uint16_t idx) {
     return 0;
 }
 
-const SubGhzProtocol* subghz_history_get_protocol(SubGhzHistory* instance, uint16_t idx) {
+bool subghz_history_is_protocol(
+    SubGhzHistory* instance,
+    uint16_t idx,
+    const SubGhzProtocol* protocol) {
     UNUSED(instance);
     UNUSED(idx);
-    return NULL;
+    UNUSED(protocol);
+    return false;
 }
 
 DateTime subghz_history_get_datetime(SubGhzHistory* instance, uint16_t idx) {

@@ -2,20 +2,18 @@
 
 #include "honeywell.h"
 #include "honeywell_wdb.h"
-#include "magellan.h"
-#include "intertechno_v3.h"
-#include "clemsa.h"
-#include "smc5326.h"
+#include "linear.h"
 #include "linear_delta3.h"
-#include "dooya.h"
+#include "megacode.h"
+#include "chamberlain_code.h"
+#include "allstar_firefly.h"
 
 SUBGHZ_PROTOCOL_PLUGIN_DEFINE(
     subghz_remotes3_plugin_ep,
     &subghz_protocol_honeywell,
     &subghz_protocol_honeywell_wdb,
-    &subghz_protocol_magellan,
-    &subghz_protocol_intertechno_v3,
-    &subghz_protocol_clemsa,
-    &subghz_protocol_smc5326,
+    &subghz_protocol_linear,
     &subghz_protocol_linear_delta3,
-    &subghz_protocol_dooya)
+    &subghz_protocol_megacode,
+    &subghz_protocol_chamb_code,
+    &subghz_protocol_allstar_firefly)

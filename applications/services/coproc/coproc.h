@@ -62,7 +62,9 @@ typedef enum {
      * [u16 job_id LE][u8 percent]. */
     CoprocTaskEvents = 5,
     CoprocTaskMotion = 6, /**< Reserved. */
-    CoprocTaskBus = 7, /**< Reserved. */
+    /** PWM, I2C, SPI and a UART on the VGM breakout, see coproc_bus.h.
+     * Events: what the UART receives. */
+    CoprocTaskBus = 7,
     CoprocTaskBench = 8, /**< Reserved. */
     CoprocTaskDesktop = 9, /**< Reserved. */
     /* The tasks from CoprocTaskHidInject on act on the module's hardware and
