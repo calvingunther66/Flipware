@@ -115,12 +115,15 @@ PIECE = 1200
 LONGEST = 6000
 
 
-def load_capture(name):
-    text = (CAPTURES / f"{name}_raw.sub").read_text()
+def raw_durations(path):
     out = []
-    for line in re.findall(r"^RAW_Data:(.*)$", text, re.M):
+    for line in re.findall(r"^RAW_Data:(.*)$", path.read_text(), re.M):
         out += [int(v) for v in re.findall(r"-?\d+", line)]
-    return [v for v in out if v][:LONGEST]
+    return [v for v in out if v]
+
+
+def load_capture(name):
+    return raw_durations(CAPTURES / f"{name}_raw.sub")[:LONGEST]
 
 
 class Session:
@@ -195,7 +198,7 @@ class Session:
         return None
 
     def send_selected(self):
-        """Open the selected capture, hold OK, go back. The number of durations sent"""
+        """Open the selected capture, hold OK, go back. The durations sent"""
         folder = self.bench.dir / "subghz-tx"
         before = set(folder.glob("*")) if folder.exists() else set()
         self.mon.press("ok")  # Signal Info
@@ -205,7 +208,20 @@ class Session:
         self.mon.press("back")
         time.sleep(2.0)
         new = set(folder.glob("*")) - before if folder.exists() else set()
-        return sum(len(re.findall(r"-?\d+", f.read_text())) for f in new)
+        return [v for f in new for v in raw_durations(f)]
+
+    def receive_away_from_list(
+        self, frequency, key, hold, back, names=("princeton", "holtek", "came")
+    ):
+        """Leave Read's list with a key, receive, and come back. Did it all work?"""
+        self.mon.press(key, hold)
+        time.sleep(1.5)
+        for name in names:
+            if self.decodes(name, REMOTES_433[name], frequency) is None:
+                return False
+        self.mon.press(back)
+        time.sleep(3.0)
+        return self.running()
 
 
 def main():
@@ -260,6 +276,33 @@ def main():
                 sent = session.send_selected()
                 again = session.decodes("nice_flo", "Nice FLO", frequency)
                 check("receive, send that, receive again", decoded and sent and again)
+
+                # The list is freed when Read leaves the screen, but signals keep
+                # coming. The last in the list was a Nice FLO (700 us), and the
+                # last that came while a signal was open is a CAME (320 us).
+                ok = session.receive_away_from_list(frequency, "ok", 100, "back")
+                if check("receive while a signal is open", ok):
+                    for _ in range(12):
+                        mon.press("down")
+                    time.sleep(0.5)
+                    sent = session.send_selected()
+                    shortest = min(map(abs, sent), default=0)
+                    ok = check(
+                        "... and they are in the list after",
+                        0 < shortest < 600,
+                        f"shortest pulse {shortest} us",
+                    )
+                for label, key, hold, back in (
+                    ("receive while the settings are open", "left", 100, "back"),
+                    ("receive after a long Back out of Read", "back", 900, "ok"),
+                ):
+                    ok = ok and check(
+                        label,
+                        session.receive_away_from_list(frequency, key, hold, back),
+                    )
+                if not ok:
+                    print(bench.uart_text(every=True)[-3000:])
+                    return 1
             missed = []
             for capture, protocol in captures.items():
                 if session.decodes(capture, protocol, frequency) is None:
@@ -270,6 +313,16 @@ def main():
                 f"missed {', '.join(missed)}" if missed else "",
             )
             print(f"  [RAM] after: {session.free_heap()} bytes of heap free")
+            if name == SESSIONS[0][0]:
+                # The list is full now. The history must not grow into the memory
+                # that the list needs when it comes back.
+                ok = session.receive_away_from_list(
+                    frequency, "ok", 100, "back", REMOTES_433
+                )
+                check(
+                    f"{len(REMOTES_433)} signals while one of a full list is open", ok
+                )
+                print(f"  [RAM] back: {session.free_heap()} bytes of heap free")
             session.close()
             with open(bench.uart, "rb") as f:
                 f.seek(mark)

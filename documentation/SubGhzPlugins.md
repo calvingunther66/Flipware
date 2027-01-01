@@ -165,7 +165,7 @@ takes 4 KB off the app and about 5 % off a bundle.
 - `tests/host/subghz_plugins`: the table, the sources and the manifest agree; which files the
   loader opens and when.
 - `scripts/subghz_read_check.py` (the `subghz` emulator check): Read decodes the unit tests'
-  recorded remotes in the running app.
+  recorded remotes in the running app, also while a received signal or the settings are open.
 - Unit tests (`applications/debug/unit_tests/tests/subghz/subghz_test.c`): `subghz_test_init()`
   and `subghz_plugins_decoders_test` load the `.fal` bundles via
   `subghz_environment_load_plugins()`, verify all firmware and plugin decoders/encoders
