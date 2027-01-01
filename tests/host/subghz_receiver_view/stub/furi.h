@@ -21,6 +21,7 @@ typedef struct FuriThread FuriThread;
 typedef int32_t (*FuriThreadCallback)(void* context);
 typedef struct FuriStreamBuffer FuriStreamBuffer;
 typedef struct FuriPubSub FuriPubSub;
+typedef struct FuriMutex FuriMutex;
 typedef struct FuriEventLoop FuriEventLoop;
 
 #ifndef CLAMP
@@ -34,6 +35,11 @@ typedef struct FuriEventLoop FuriEventLoop;
 #ifndef MAX
 #define MAX(a, b) (((a) > (b)) ? (a) : (b))
 #endif
+
+#define FuriWaitForever 0xFFFFFFFFU
+
+FuriStatus furi_mutex_acquire(FuriMutex* instance, uint32_t timeout);
+FuriStatus furi_mutex_release(FuriMutex* instance);
 
 void* furi_record_open(const char* name);
 void furi_record_close(const char* name);
