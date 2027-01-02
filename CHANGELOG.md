@@ -31,6 +31,8 @@ tag with no section of its own fails the release job.
 - Sub-GHz: sending with too little memory left shows a message instead of rebooting the Flipper, and holding Back in Read now asks about unsaved signals like pressing it does. Bin RAW takes 1.5 KB less while receiving and 2 KB less while sending (#711)
 - Loader: pressing OK while an app is loading no longer leaves the main menu running behind it. That took 8 KB, enough for Sub-GHz Read to say "Memory is FULL" with no signals
 - Loader, VGM: Sub-GHz opens again after NFC or another app during which the VGM's link was made anew. What the link had allocated split the free memory, and Sub-GHz failed with "Not enough memory"
+- CLI: opening the serial port with too little memory left (Sub-GHz Read with Bin RAW on and a VGM attached, for example) shows a message instead of rebooting the Flipper
+- Desktop: unlocking from an enrolled computer also works while the "Flipper crashed" message is shown
 - Unit tests: the projector remote test opens the right file, and the unit test firmware no longer starts all tests by itself at every boot
 - Sub-GHz: Read no longer crashes the Flipper when a signal comes in while a received signal or the settings are open, or after leaving Read by holding Back. What comes in meanwhile is in the list when you go back, and a full list keeps enough memory free to come back (#714)
 - Sub-GHz: Revers RB2 remotes are decoded from the first frame or two. The decoder could take about 60 frames to line up with the signal (#687)
