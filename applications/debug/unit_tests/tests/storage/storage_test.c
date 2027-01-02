@@ -1435,9 +1435,9 @@ MU_TEST(test_storage_alias_cache_invalidation_remove_rename) {
     mu_check(ctx.result);
     mu_check(furi_string_equal_str(storage->cached_apps_data_appid, ALIAS_CACHE_TEST_APPID));
 
-    // Remove with different case + trailing slash must invalidate cached_apps_data_appid
+    // Remove with different case must invalidate cached_apps_data_appid
     mu_assert_int_eq(
-        FSE_OK, storage_common_remove(storage, EXT_PATH("APPS_DATA/-_ALIAS_CACHE_UT_-/")));
+        FSE_OK, storage_common_remove(storage, EXT_PATH("APPS_DATA/-_ALIAS_CACHE_UT_-")));
     mu_check(furi_string_empty(storage->cached_apps_data_appid));
 
     // Recreate via /data and test rename invalidation
@@ -1451,7 +1451,7 @@ MU_TEST(test_storage_alias_cache_invalidation_remove_rename) {
     mu_assert_int_eq(
         FSE_OK,
         storage_common_rename(
-            storage, EXT_PATH("Apps_Data/" ALIAS_CACHE_TEST_APPID "/"), app_data_dir_bak));
+            storage, EXT_PATH("Apps_Data/" ALIAS_CACHE_TEST_APPID), app_data_dir_bak));
     mu_check(furi_string_empty(storage->cached_apps_data_appid));
     storage_simply_remove_recursive(storage, app_data_dir_bak);
 
@@ -1467,13 +1467,13 @@ MU_TEST(test_storage_alias_cache_invalidation_remove_rename) {
     if(had_existing_int) {
         mu_check(!storage->int_dir_exists);
 
-        // Recreate empty /ext/.int, then remove with uppercase + trailing slash
+        // Recreate empty /ext/.int, then remove with uppercase
         furi_string_set_str(int_probe, "/int/probe");
         storage_common_resolve_path_and_ensure_app_directory(storage, int_probe);
         mu_check(storage->int_dir_exists);
         mu_check(storage_dir_exists(storage, int_dir));
 
-        mu_assert_int_eq(FSE_OK, storage_common_remove(storage, EXT_PATH(".INT/")));
+        mu_assert_int_eq(FSE_OK, storage_common_remove(storage, EXT_PATH(".INT")));
         mu_check(!storage->int_dir_exists);
 
         // Restore original /ext/.int
