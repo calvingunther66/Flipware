@@ -445,6 +445,11 @@ static ModuleSlotError
     }
 
     Gui* gui = module_slot_show_banner(library->label);
+    /* Every write waits for the radio core to let go of the flash. While Bluetooth advertises,
+     * that makes a load of 5 s take up to a minute. A connection is left alone. */
+    const GapState bt_state = gap_get_state();
+    const bool bt_paused = bt_state > GapStateIdle && bt_state < GapStateConnected;
+    if(bt_paused) furi_hal_bt_stop_advertising();
     module_slot.slots[library->slot].verified = ModuleSlotIdNone;
     if(wear.loads[slot_id - 1] < UINT16_MAX) wear.loads[slot_id - 1]++;
     const uint64_t wear_dword = module_slot_journal_append(next_record, &wear);
@@ -452,6 +457,7 @@ static ModuleSlotError
     if(error == ModuleSlotErrorNone && !module_slot_flash_matches(slot_id)) {
         error = ModuleSlotErrorFlash;
     }
+    if(bt_paused) furi_hal_bt_start_advertising();
     module_slot_hide_banner(gui);
 
     if(error == ModuleSlotErrorNone) {

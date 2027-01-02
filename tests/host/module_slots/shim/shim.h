@@ -54,6 +54,18 @@ bool furi_record_exists(const char* name);
 void* furi_record_open(const char* name);
 void furi_record_close(const char* name);
 
+typedef enum {
+    GapStateUninitialized,
+    GapStateIdle,
+    GapStateStartingAdv,
+    GapStateAdvFast,
+    GapStateAdvLowPower,
+    GapStateConnected,
+} GapState;
+GapState gap_get_state(void);
+void furi_hal_bt_start_advertising(void);
+void furi_hal_bt_stop_advertising(void);
+
 size_t memmgr_heap_get_max_free_block(void);
 
 Canvas* gui_direct_draw_acquire(Gui* gui);
