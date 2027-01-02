@@ -553,6 +553,34 @@ static bool subghz_txrx_tx(SubGhzTxRx* instance, uint32_t frequency) {
     return ret;
 }
 
+// What sending needs besides the upload: the encoder itself, the radio's buffer, file and text
+#define SUBGHZ_TXRX_TX_HEAP_RESERVE (3 * 1024)
+
+// An encoder allocates its whole upload at once, and a failed malloc stops the Flipper
+static bool subghz_txrx_tx_has_memory(const char* protocol_name) {
+    static const struct {
+        const char* name;
+        uint16_t upload; // in LevelDuration
+    } large[] = {
+        {SUBGHZ_PROTOCOL_BIN_RAW_NAME, 2560 + 128}, // and 512 bytes of data
+        {SUBGHZ_PROTOCOL_NICE_FLOR_S_NAME, 2400},
+        {SUBGHZ_PROTOCOL_HORMANN_HSM_NAME, 1850},
+        {SUBGHZ_PROTOCOL_CAME_TWEE_NAME, 1536},
+    };
+    size_t upload = 1100; // KeeLoq, the largest of the others
+    for(size_t i = 0; i < COUNT_OF(large); i++) {
+        if(strcmp(large[i].name, protocol_name) == 0) upload = large[i].upload;
+    }
+
+    const size_t needed = upload * sizeof(LevelDuration);
+    const size_t free_heap = memmgr_get_free_heap();
+    const size_t max_block = memmgr_heap_get_max_free_block();
+    if(free_heap >= needed + SUBGHZ_TXRX_TX_HEAP_RESERVE && max_block >= needed) return true;
+    FURI_LOG_E(
+        TAG, "No memory to send: %zu free (max block %zu), %zu needed", free_heap, max_block, needed);
+    return false;
+}
+
 SubGhzTxRxStartTxState subghz_txrx_tx_start(SubGhzTxRx* instance, FlipperFormat* flipper_format) {
     furi_assert(instance);
     furi_assert(flipper_format);
@@ -576,6 +604,11 @@ SubGhzTxRxStartTxState subghz_txrx_tx_start(SubGhzTxRx* instance, FlipperFormat*
         if(subghz_plugins_protocol_needs_load(instance->plugins, furi_string_get_cstr(temp_str))) {
             subghz_txrx_ensure_protocol(instance, furi_string_get_cstr(temp_str));
             subghz_txrx_find_decoder(instance, furi_string_get_cstr(temp_str));
+        }
+
+        if(!subghz_txrx_tx_has_memory(furi_string_get_cstr(temp_str))) {
+            ret = SubGhzTxRxStartTxStateErrorMemory;
+            break;
         }
 
         SubGhzRadioPreset* preset = instance->preset;

@@ -665,7 +665,9 @@ bool subghz_view_receiver_input(InputEvent* event, void* context) {
     }
 
     bool consumed = false;
-    if(event->key == InputKeyBack && event->type == InputTypeShort) {
+    // Holding Back is the same as pressing it: the scene stops receiving and asks about unsaved signals
+    if(event->key == InputKeyBack &&
+       (event->type == InputTypeShort || event->type == InputTypeLong)) {
         subghz_receiver->callback(SubGhzCustomEventViewReceiverBack, subghz_receiver->context);
         consumed = true;
     } else if(
