@@ -747,6 +747,10 @@ static LoaderMessageLoaderStatusResult loader_start_external_app(
 // process messages
 
 static void loader_do_menu_show(Loader* loader, bool settings_only) {
+    // OK pressed on the desktop while an app was loading: the app is running by now, and a
+    // menu behind it would hold 8 KB until the app is closed
+    if(loader->app.thread && loader->app.thread != (FuriThread*)LOADER_MAGIC_THREAD_VALUE) return;
+
     if(!loader->loader_menu) {
         loader->loader_menu =
             loader_menu_alloc(loader_menu_closed_callback, loader, settings_only);
