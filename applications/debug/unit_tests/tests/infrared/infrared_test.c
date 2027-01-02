@@ -571,7 +571,7 @@ MU_TEST(infrared_test_audio_database) {
 }
 
 MU_TEST(infrared_test_projector_database) {
-    infrared_brute_force_set_db_filename(test->brutedb, EXT_PATH("infrared/assets/projector.ir"));
+    infrared_brute_force_set_db_filename(test->brutedb, EXT_PATH("infrared/assets/projectors.ir"));
     uint32_t i = 0;
     infrared_brute_force_add_record(test->brutedb, i++, "Power");
     infrared_brute_force_add_record(test->brutedb, i++, "Mute");
