@@ -27,6 +27,7 @@ tag with no section of its own fails the release job.
 ## Unreleased
 
 ### Fixed
+- Sub-GHz: Read no longer crashes the Flipper when a signal comes in while a received signal or the settings are open, or after leaving Read by holding Back. What comes in meanwhile is in the list when you go back, and a full list keeps enough memory free to come back (#714)
 - Sub-GHz: Revers RB2 remotes are decoded from the first frame or two. The decoder could take about 60 frames to line up with the signal (#687)
 - Sub-GHz: a Marantec24 signal sent by a Flipper is decoded again, the pause between its frames was just outside of what the decoder took (#687)
 - Unit tests: the Sub-GHz tests run again on a Flipper and in the emulator. They loaded every decoder bundle at once and ran out of memory; now they load one at a time (#687)

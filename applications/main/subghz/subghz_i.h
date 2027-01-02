@@ -101,6 +101,10 @@ struct SubGhz {
     SubGhzThresholdRssi* threshold_rssi;
     SubGhzRxKeyState rx_key_state;
     SubGhzHistory* history;
+    // Between the app and the radio worker, which adds what it receives to the history and,
+    // while it is shown, to subghz_receiver's list
+    FuriMutex* history_mutex;
+    bool receiver_list_shown;
     SubGhzGPS* gps;
     SubGhzRepeaterState repeater;
     bool repeater_bin_raw_was_off;

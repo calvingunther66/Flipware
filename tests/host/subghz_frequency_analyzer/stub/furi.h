@@ -19,6 +19,7 @@
 typedef struct FuriThread FuriThread;
 typedef int32_t (*FuriThreadCallback)(void* context);
 typedef struct FuriTimer FuriTimer;
+typedef struct FuriMutex FuriMutex;
 typedef struct FuriStreamBuffer FuriStreamBuffer;
 typedef struct FuriPubSub FuriPubSub;
 typedef struct FuriEventLoop FuriEventLoop;
