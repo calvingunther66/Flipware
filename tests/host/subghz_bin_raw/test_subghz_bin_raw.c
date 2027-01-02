@@ -82,7 +82,7 @@ bool buffered_file_stream_close(Stream* stream) {
     return false;
 }
 
-/* ---- Optional linker-wrapped allocator tracking for 10 KB buffer checks ---- */
+/* ---- Optional linker-wrapped allocator tracking for 8.5 KB buffer checks ---- */
 
 #ifdef WRAP_ALLOCATORS
 extern void* __real_calloc(size_t nmemb, size_t size);
@@ -344,7 +344,7 @@ static void test_bin_raw_encoder_reload_longer_after_shorter(void) {
     subghz_protocol_encoder_bin_raw_free(enc);
 }
 
-/* ---- Tests for BinRAW decoder 10 KB buffer release & lazy re-allocation ---- */
+/* ---- Tests for BinRAW decoder 8.5 KB buffer release & lazy re-allocation ---- */
 
 static void test_bin_raw_decoder_free_and_realloc_buffers(void) {
     g_max_free_block = 65536;
@@ -358,16 +358,16 @@ static void test_bin_raw_decoder_free_and_realloc_buffers(void) {
     track_reset(true);
 #endif
 
-    /* Drive RSSI to transition into BinRAWDecoderStepWrite, then feed pulses -> allocates 10 KB */
+    /* Drive RSSI to transition into BinRAWDecoderStepWrite, then feed pulses -> allocates 8.5 KB */
     subghz_protocol_decoder_bin_raw_data_input_rssi(dec, -100.0f);
     subghz_protocol_decoder_bin_raw_data_input_rssi(dec, -50.0f);
     subghz_protocol_decoder_bin_raw_feed(dec, true, 300);
     subghz_protocol_decoder_bin_raw_feed(dec, false, 300);
 
 #ifdef WRAP_ALLOCATORS
-    /* 2048 * sizeof(int32_t) + 2048 * sizeof(uint8_t) = 8192 + 2048 = 10240 bytes */
+    /* 2048 * sizeof(int32_t) + 512 * sizeof(uint8_t) = 8192 + 512 = 8704 bytes */
     assert(g_alloc_count == 2);
-    assert(g_live_bytes == 10240);
+    assert(g_live_bytes == 8704);
 #endif
 
     /* Turning BinRAW off frees both capture buffers immediately */
@@ -403,17 +403,80 @@ static void test_bin_raw_decoder_free_and_realloc_buffers(void) {
     assert(g_live_bytes == 0);
 #endif
 
-    /* Turning BinRAW back on with sufficient heap lazily re-allocates the 10 KB buffers */
+    /* Turning BinRAW back on with sufficient heap lazily re-allocates the 8.5 KB buffers */
     g_max_free_block = 65536;
     subghz_protocol_decoder_bin_raw_feed(dec, true, 300);
     subghz_protocol_decoder_bin_raw_feed(dec, false, 300);
 #ifdef WRAP_ALLOCATORS
     assert(g_alloc_count == 4);
-    assert(g_live_bytes == 10240);
+    assert(g_live_bytes == 8704);
     track_reset(false);
 #endif
 
     subghz_protocol_decoder_bin_raw_free(dec);
+}
+
+/* ---- Tests for the analysis of a capture with uneven or long pauses ---- */
+
+static size_t g_found = 0;
+
+static void test_found_callback(SubGhzProtocolDecoderBase* base, void* context) {
+    UNUSED(base);
+    UNUSED(context);
+    g_found++;
+}
+
+/* Feeds pulses of 300 and 600 us, with the given pauses before pulse 0, 20, 40, ... */
+static size_t feed_with_pauses(const uint32_t* pauses, size_t pause_count) {
+    g_max_free_block = 65536;
+    g_found = 0;
+    SubGhzProtocolDecoderBinRAW* dec = subghz_protocol_decoder_bin_raw_alloc(NULL);
+    assert(dec != NULL);
+    subghz_protocol_decoder_base_set_decoder_callback(
+        (SubGhzProtocolDecoderBase*)dec, test_found_callback, NULL);
+
+    subghz_protocol_decoder_bin_raw_data_input_rssi(dec, -100.0f);
+    subghz_protocol_decoder_bin_raw_data_input_rssi(dec, -50.0f);
+    for(size_t i = 0; i < 300; i++) {
+        if((i % 20) == 0 && (i / 20) < pause_count) {
+            subghz_protocol_decoder_bin_raw_feed(dec, false, pauses[i / 20]);
+        } else {
+            subghz_protocol_decoder_bin_raw_feed(dec, (i % 2) != 0, (i % 3) ? 300 : 600);
+        }
+    }
+    /* The signal ends: the capture is analyzed */
+    subghz_protocol_decoder_bin_raw_data_input_rssi(dec, -100.0f);
+    subghz_protocol_decoder_bin_raw_free(dec);
+    return g_found;
+}
+
+static void test_bin_raw_decoder_uneven_pauses(void) {
+    /* Averaged, these are more than 20 % away from every pause but the first one, and nothing
+     * comes before that one. The analysis went on from index 65535 (#712) */
+    const uint32_t uneven[] = {10000, 12450, 12450};
+    assert(feed_with_pauses(uneven, 3) == 0);
+
+    /* Even pauses are found */
+    const uint32_t even[] = {
+        10000, 10000, 10000, 10000, 10000, 10000, 10000, 10000, 10000, 10000, 10000, 10000, 10000};
+    assert(feed_with_pauses(even, 13) == 1);
+
+    /* So are pauses whose tolerance of 20 % does not fit in 16 bits */
+    const uint32_t wide[] = {
+        330000,
+        360000,
+        340000,
+        350000,
+        330000,
+        360000,
+        340000,
+        350000,
+        330000,
+        360000,
+        340000,
+        350000,
+        330000};
+    assert(feed_with_pauses(wide, 13) == 1);
 }
 
 int main(void) {
@@ -422,9 +485,10 @@ int main(void) {
     test_bin_raw_encoder_exact_fit_and_overflow();
     test_bin_raw_encoder_reload_longer_after_shorter();
     test_bin_raw_decoder_free_and_realloc_buffers();
+    test_bin_raw_decoder_uneven_pauses();
 
 #ifdef WRAP_ALLOCATORS
-    printf("subghz_bin_raw host tests passed (wrap + 10 KB buffer lifecycle verified)\n");
+    printf("subghz_bin_raw host tests passed (wrap + 8.5 KB buffer lifecycle verified)\n");
 #else
     printf("subghz_bin_raw host tests passed (ASan + UBSan verified)\n");
 #endif

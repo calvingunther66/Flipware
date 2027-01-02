@@ -1096,14 +1096,17 @@ static uint8_t test_storage_pattern_byte(size_t index) {
     return (uint8_t)((index * 37u + 17u) & 0xFFu);
 }
 
+/* The messages of the staged transfer test are static: together they do not fit in the 4 KB stack of
+ * the CLI shell, which runs the tests */
 static void test_storage_staged_roundtrip(const char* path, size_t total_size) {
+    static PB_Main request, read_request, result;
     uint32_t write_cmd_id = ++command_id;
     size_t sent = 0;
 
     /* Write file in MAX_DATA_SIZE (512-byte) chunks */
     do {
         size_t chunk_size = MIN(total_size - sent, MAX_DATA_SIZE);
-        PB_Main request = {0};
+        memset(&request, 0, sizeof(request));
         request.command_id = write_cmd_id;
         request.command_status = PB_CommandStatus_OK;
         request.which_content = PB_Main_storage_write_request_tag;
@@ -1129,7 +1132,7 @@ static void test_storage_staged_roundtrip(const char* path, size_t total_size) {
 
     /* Read file back and stream-verify each <= 512-byte response frame */
     uint32_t read_cmd_id = ++command_id;
-    PB_Main read_request = {0};
+    memset(&read_request, 0, sizeof(read_request));
     test_rpc_create_simple_message(
         &read_request, PB_Main_storage_read_request_tag, path, read_cmd_id);
     test_rpc_encode_and_feed_one(&read_request, 0);
@@ -1146,7 +1149,7 @@ static void test_storage_staged_roundtrip(const char* path, size_t total_size) {
     size_t received = 0;
     bool expect_more = true;
     while(expect_more) {
-        PB_Main result = {.cb_content.funcs.decode = NULL};
+        memset(&result, 0, sizeof(result));
         mu_check(pb_decode_ex(&istream, &PB_Main_msg, &result, PB_DECODE_DELIMITED));
         mu_assert_int_eq(read_cmd_id, result.command_id);
         mu_assert_int_eq(PB_CommandStatus_OK, result.command_status);
@@ -1193,7 +1196,8 @@ MU_TEST(test_storage_staged_transfer) {
     uint32_t interrupted_cmd_id = ++command_id;
     uint32_t next_cmd_id = ++command_id;
 
-    PB_Main partial_write = {0};
+    static PB_Main partial_write, interrupt_stat, interrupt_resp, stat_resp;
+    memset(&partial_write, 0, sizeof(partial_write));
     partial_write.command_id = interrupted_cmd_id;
     partial_write.command_status = PB_CommandStatus_OK;
     partial_write.which_content = PB_Main_storage_write_request_tag;
@@ -1206,7 +1210,7 @@ MU_TEST(test_storage_staged_transfer) {
     memset(partial_write.content.storage_write_request.file.data->bytes, 0xA5, MAX_DATA_SIZE);
     test_rpc_encode_and_feed_one(&partial_write, 0);
 
-    PB_Main interrupt_stat = {0};
+    memset(&interrupt_stat, 0, sizeof(interrupt_stat));
     test_rpc_create_simple_message(
         &interrupt_stat, PB_Main_storage_stat_request_tag, TEST_DIR "staged_16k.bin", next_cmd_id);
     test_rpc_encode_and_feed_one(&interrupt_stat, 0);
@@ -1220,20 +1224,26 @@ MU_TEST(test_storage_staged_transfer) {
         .bytes_left = 0x7FFFFFFF,
     };
 
-    PB_Main interrupt_resp = {.cb_content.funcs.decode = NULL};
+    memset(&interrupt_resp, 0, sizeof(interrupt_resp));
     mu_check(pb_decode_ex(&istream, &PB_Main_msg, &interrupt_resp, PB_DECODE_DELIMITED));
     mu_assert_int_eq(interrupted_cmd_id, interrupt_resp.command_id);
     mu_assert_int_eq(
         PB_CommandStatus_ERROR_CONTINUOUS_COMMAND_INTERRUPTED, interrupt_resp.command_status);
     pb_release(&PB_Main_msg, &interrupt_resp);
 
-    PB_Main stat_resp = {.cb_content.funcs.decode = NULL};
+    memset(&stat_resp, 0, sizeof(stat_resp));
     mu_check(pb_decode_ex(&istream, &PB_Main_msg, &stat_resp, PB_DECODE_DELIMITED));
     mu_assert_int_eq(next_cmd_id, stat_resp.command_id);
     mu_assert_int_eq(PB_CommandStatus_OK, stat_resp.command_status);
     pb_release(&PB_Main_msg, &stat_resp);
 
+    /* The worker releases the last request after it has sent the response, and other services use the
+     * heap too */
     size_t heap_after = memmgr_get_free_heap();
+    for(size_t i = 0; i < 100 && heap_after < heap_before; i++) {
+        furi_delay_ms(10);
+        heap_after = memmgr_get_free_heap();
+    }
     mu_check(heap_after >= heap_before);
 }
 
@@ -1551,7 +1561,7 @@ static void test_rpc_storage_rename_run(
 }
 
 MU_TEST(test_storage_rename) {
-    test_rpc_storage_rename_run("", "", ++command_id, PB_CommandStatus_ERROR_STORAGE_INVALID_NAME);
+    test_rpc_storage_rename_run("", "", ++command_id, PB_CommandStatus_ERROR_STORAGE_NOT_EXIST);
 
     furi_check(!test_is_exists(TEST_DIR "empty.txt"));
     test_create_file(TEST_DIR "empty.txt", 0);

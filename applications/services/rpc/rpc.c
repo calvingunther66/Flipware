@@ -21,6 +21,10 @@
 
 #define TAG "RpcSrv"
 
+#define RPC_SESSION_STACK_SIZE    (3072U)
+// A session takes 6 KB
+#define RPC_SESSION_MIN_FREE_HEAP (8 * 1024U)
+
 typedef enum {
     RpcEvtNewData = (1 << 0),
     RpcEvtDisconnect = (1 << 1),
@@ -446,6 +450,13 @@ RpcSession* rpc_session_open(Rpc* rpc, RpcOwner owner) {
 
     furi_check(rpc);
 
+    // Callers can do without a session, but a failed malloc stops the Flipper
+    if(memmgr_get_free_heap() < RPC_SESSION_MIN_FREE_HEAP ||
+       memmgr_heap_get_max_free_block() < RPC_SESSION_STACK_SIZE + 512U) {
+        FURI_LOG_W(TAG, "No memory for a session: %zu free", memmgr_get_free_heap());
+        return NULL;
+    }
+
     RpcSession* session = malloc(sizeof(RpcSession));
     session->callbacks_mutex = furi_mutex_alloc(FuriMutexTypeNormal);
     session->stream = furi_stream_buffer_alloc(RPC_BUFFER_SIZE, 1);
@@ -471,7 +482,8 @@ RpcSession* rpc_session_open(Rpc* rpc, RpcOwner owner) {
     };
     rpc_add_handler(session, PB_Main_stop_session_tag, &rpc_handler);
 
-    session->thread = furi_thread_alloc_ex("RpcSessionWorker", 3072, rpc_session_worker, session);
+    session->thread = furi_thread_alloc_ex(
+        "RpcSessionWorker", RPC_SESSION_STACK_SIZE, rpc_session_worker, session);
 
     furi_thread_set_state_context(session->thread, session);
     furi_thread_set_state_callback(session->thread, rpc_session_thread_state_callback);

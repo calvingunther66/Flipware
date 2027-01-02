@@ -27,6 +27,16 @@ tag with no section of its own fails the release job.
 ## Unreleased
 
 ### Fixed
+- Sub-GHz: with Bin RAW on, a signal with uneven pauses can no longer make the analysis read far outside of its buffer, and pauses over 328 ms are found (ported from Unleashed PR #1456 by mishamyte; #712)
+- Sub-GHz: sending with too little memory left shows a message instead of rebooting the Flipper, and holding Back in Read now asks about unsaved signals like pressing it does. Bin RAW takes 1.5 KB less while receiving and 2 KB less while sending (#711)
+- Loader: pressing OK while an app is loading no longer leaves the main menu running behind it. That took 8 KB, enough for Sub-GHz Read to say "Memory is FULL" with no signals
+- Loader, VGM: Sub-GHz opens again after NFC or another app during which the VGM's link was made anew. What the link had allocated split the free memory, and Sub-GHz failed with "Not enough memory"
+- CLI, RPC: opening the serial port or a remote session with too little memory left (Sub-GHz Read with Bin RAW on and a VGM attached, for example) is refused instead of rebooting the Flipper
+- U2F / Passkeys: the app no longer reboots the Flipper with "out of memory" when a VGM is attached. The link to the VGM pauses while the app is open
+- NFC, Sub-GHz: loading the library after using the other app takes about 5 seconds again. With Bluetooth on it could take a minute; Bluetooth advertising now pauses meanwhile
+- Desktop: unlocking from an enrolled computer also works while the "Flipper crashed" message is shown
+- 125 kHz RFID: an Indala224 card whose data has a single 1 in it is read
+- Unit tests: the projector remote test opens the right file and knows all of its buttons, and the unit test firmware no longer starts all tests by itself at every boot. The RPC tests load again, and the storage and file browser tests no longer fail or crash the Flipper
 - Sub-GHz: Read no longer crashes the Flipper when a signal comes in while a received signal or the settings are open, or after leaving Read by holding Back. What comes in meanwhile is in the list when you go back, and a full list keeps enough memory free to come back (#714)
 - Sub-GHz: Revers RB2 remotes are decoded from the first frame or two. The decoder could take about 60 frames to line up with the signal (#687)
 - Sub-GHz: a Marantec24 signal sent by a Flipper is decoded again, the pause between its frames was just outside of what the decoder took (#687)

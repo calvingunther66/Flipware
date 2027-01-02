@@ -26,6 +26,14 @@ uint32_t expansion_get_connection_generation(void);
 /** Negotiated UART baud rate for the active connection (0 when disconnected). */
 uint32_t expansion_get_connection_baud_rate(void);
 
+/**
+ * Ends the current connection, if any, and listens for the module again. Returns at once.
+ *
+ * For the loader: a link that was made while an app was running has its RPC session in the middle
+ * of the heap, and once the app is closed there is no block left that is big enough for Sub-GHz.
+ */
+void expansion_relink(void);
+
 #ifdef __cplusplus
 }
 #endif

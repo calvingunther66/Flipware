@@ -39,6 +39,12 @@ bool desktop_scene_fault_on_event(void* context, SceneManagerEvent event) {
             scene_manager_previous_scene(desktop->scene_manager);
             consumed = true;
             break;
+        case DesktopGlobalApiUnlock:
+            // For the lock screen, which is below this message
+            scene_manager_previous_scene(desktop->scene_manager);
+            view_dispatcher_send_custom_event(desktop->view_dispatcher, DesktopGlobalApiUnlock);
+            consumed = true;
+            break;
         default:
             break;
         }

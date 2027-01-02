@@ -534,12 +534,15 @@ bool subghz_scene_receiver_on_event(void* context, SceneManagerEvent event) {
         case SubGhzCustomEventViewReceiverOKLong:
             subghz_txrx_stop(subghz->txrx);
             subghz_txrx_hopper_pause(subghz->txrx);
-            if(subghz_txrx_tx_start(
-                   subghz->txrx,
-                   subghz_history_get_raw_data(
-                       subghz->history,
-                       subghz_view_receiver_get_idx_menu(subghz->subghz_receiver))) !=
-               SubGhzTxRxStartTxStateOk) {
+            SubGhzTxRxStartTxState tx_state = subghz_txrx_tx_start(
+                subghz->txrx,
+                subghz_history_get_raw_data(
+                    subghz->history, subghz_view_receiver_get_idx_menu(subghz->subghz_receiver)));
+            if(tx_state != SubGhzTxRxStartTxStateOk) {
+                if(tx_state == SubGhzTxRxStartTxStateErrorMemory) {
+                    dialog_message_show_storage_error(
+                        subghz->dialogs, "Not enough memory.\nDelete signals\nand try again");
+                }
                 view_dispatcher_send_custom_event(
                     subghz->view_dispatcher, SubGhzCustomEventViewReceiverOKRelease);
             } else {

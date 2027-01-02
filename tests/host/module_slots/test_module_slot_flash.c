@@ -197,6 +197,20 @@ void* furi_record_open(const char* name) {
 void furi_record_close(const char* name) {
     (void)name;
 }
+static GapState bt_state = GapStateIdle;
+static uint32_t bt_pauses;
+GapState gap_get_state(void) {
+    return bt_state;
+}
+void furi_hal_bt_stop_advertising(void) {
+    assert(bt_state > GapStateIdle && bt_state < GapStateConnected);
+    bt_state = GapStateIdle;
+    bt_pauses++;
+}
+void furi_hal_bt_start_advertising(void) {
+    assert(bt_state == GapStateIdle);
+    bt_state = GapStateAdvFast;
+}
 size_t memmgr_heap_get_max_free_block(void) {
     return 100000;
 }
@@ -382,6 +396,29 @@ static void test_swaps(void) {
     const char *title, *text;
     module_slot_clear_error();
     assert(!module_slot_get_error(&title, &text));
+}
+
+/* Advertising stops during a write and comes back, also after a failed one */
+static void test_bluetooth(void) {
+    factory_reset();
+    bt_pauses = 0;
+    bt_state = GapStateIdle;
+    assert(resolve(ModuleSlotIdNfc, 1) && bt_pauses == 0 && bt_state == GapStateIdle);
+
+    bt_state = GapStateAdvLowPower;
+    assert(resolve(ModuleSlotIdSubGhz, 1) && bt_pauses == 1 && bt_state == GapStateAdvFast);
+    assert(resolve(ModuleSlotIdSubGhz, 1) && bt_pauses == 1);
+
+    stuck_page = 1;
+    assert(fails(ModuleSlotIdNfc) == ModuleSlotErrorFlash);
+    assert(bt_pauses == 2 && bt_state == GapStateAdvFast);
+    stuck_page = -1;
+
+    /* A phone stays connected */
+    bt_state = GapStateConnected;
+    module_slot_clear_error();
+    assert(resolve(ModuleSlotIdNfc, 1) && bt_pauses == 2 && bt_state == GapStateConnected);
+    bt_state = GapStateIdle;
 }
 
 static void test_users(void) {
@@ -611,6 +648,7 @@ static void test_bigger_radio_stack(void) {
 
 int main(void) {
     test_swaps();
+    test_bluetooth();
     test_users();
     test_two_slots();
     test_wrong_address();

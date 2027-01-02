@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Host regression test for BinRAW upload bounds checks, encoder upload capacity
-# preservation across reloads, and 10 KB decoder capture buffer release/realloc
+# preservation across reloads, and 8.5 KB decoder capture buffer release/realloc
 # in lib/subghz/blocks/encoder.c and lib/subghz/protocols/bin_raw.c.
 #   tests/host/subghz_bin_raw/run.sh
 set -euo pipefail
@@ -24,6 +24,7 @@ SRCS=(
     "$R/lib/subghz/blocks/math.c"
     "$R/lib/subghz/blocks/encoder.c"
     "$R/lib/subghz/blocks/decoder.c"
+    "$R/lib/subghz/protocols/base.c"
     "$R/lib/subghz/protocols/bin_raw.c"
 )
 

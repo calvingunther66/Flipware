@@ -11,6 +11,7 @@
 #include <flipper_application/flipper_application.h>
 #include <flipper_application/module_slots/module_slot_i.h>
 #include <loader/firmware_api/firmware_api.h>
+#include <expansion/expansion_module_present.h>
 
 #include <momentum/asset_packs.h>
 
@@ -625,6 +626,8 @@ static LoaderMessageLoaderStatusResult loader_start_external_app(
             result.value = loader_make_status_error(
                 LoaderStatusErrorInternal, error_message, "Preload failed, %s: %s", path, err_msg);
             result.error = loader_status_error_from_preload_status(preload_res);
+            // Not now, for the VGM may be what started this app, but the next attempt can fit
+            if(preload_res == FlipperApplicationPreloadStatusNotEnoughMemory) expansion_relink();
             break;
         }
 
@@ -747,6 +750,10 @@ static LoaderMessageLoaderStatusResult loader_start_external_app(
 // process messages
 
 static void loader_do_menu_show(Loader* loader, bool settings_only) {
+    // OK pressed on the desktop while an app was loading: the app is running by now, and a
+    // menu behind it would hold 8 KB until the app is closed
+    if(loader->app.thread && loader->app.thread != (FuriThread*)LOADER_MAGIC_THREAD_VALUE) return;
+
     if(!loader->loader_menu) {
         loader->loader_menu =
             loader_menu_alloc(loader_menu_closed_callback, loader, settings_only);
@@ -814,6 +821,8 @@ static LoaderMessageLoaderStatusResult loader_do_start_by_name(
             status.value = loader_make_success_status(error_message);
             break;
         }
+
+        loader->app.link_generation = expansion_get_connection_generation();
 
         LoaderEvent event;
         event.type = LoaderEventTypeApplicationBeforeLoad;
@@ -980,6 +989,12 @@ static void loader_do_app_closed(Loader* loader) {
     furi_pubsub_publish(loader->pubsub, &event);
     if(loader->app.unloaded_asset_packs) {
         asset_packs_init();
+    }
+
+    // Writing a module to flash can drop the link to the VGM. What a new one allocated while the
+    // app was running is now in the middle of the heap, and the next app might not fit
+    if(loader->app.link_generation != expansion_get_connection_generation()) {
+        expansion_relink();
     }
 
     loader_do_next_deferred_launch_if_available(loader);

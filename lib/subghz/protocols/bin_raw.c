@@ -148,7 +148,7 @@ void* subghz_protocol_encoder_bin_raw_alloc(SubGhzEnvironment* environment) {
     instance->encoder.repeat = 3;
     instance->encoder.size_upload = BIN_RAW_UPLOAD_MAX_SIZE;
     instance->encoder.upload = malloc(BIN_RAW_UPLOAD_MAX_SIZE * sizeof(LevelDuration));
-    instance->data = malloc(BIN_RAW_UPLOAD_MAX_SIZE * sizeof(uint8_t));
+    instance->data = malloc(BIN_RAW_BUF_DATA_SIZE * sizeof(uint8_t));
     memset(instance->data_markup, 0x00, BIN_RAW_MAX_MARKUP_COUNT * sizeof(BinRAW_Markup));
     instance->encoder.is_running = false;
     return instance;
@@ -352,7 +352,7 @@ void* subghz_protocol_decoder_bin_raw_alloc(SubGhzEnvironment* environment) {
     instance->base.protocol = &subghz_protocol_bin_raw;
     instance->generic.protocol_name = instance->base.protocol->name;
     instance->data_raw_ind = 0;
-    // data_raw/data (10 KB) are allocated on first use, see
+    // data_raw/data (8.5 KB) are allocated on first use, see
     // bin_raw_decoder_alloc_buffers()
     memset(instance->data_markup, 0x00, BIN_RAW_MAX_MARKUP_COUNT * sizeof(BinRAW_Markup));
     instance->adaptive_threshold_rssi = BIN_RAW_THRESHOLD_RSSI;
@@ -388,7 +388,7 @@ void subghz_protocol_decoder_bin_raw_reset(void* context) {
 }
 
 /**
- * Allocate the 10 KB capture buffers on first use.
+ * Allocate the 8.5 KB capture buffers on first use.
  * Every Sub-GHz receiver allocates a BinRAW decoder, but it is only fed when
  * BinRAW is enabled in the receiver filter, so most sessions never need them.
  * The first feed comes right when receiving starts, before the history takes
@@ -399,7 +399,7 @@ static bool bin_raw_decoder_alloc_buffers(SubGhzProtocolDecoderBinRAW* instance)
     if(instance->data_raw) return true;
 
     const size_t raw_size = BIN_RAW_BUF_RAW_SIZE * sizeof(int32_t);
-    const size_t data_size = BIN_RAW_BUF_RAW_SIZE * sizeof(uint8_t);
+    const size_t data_size = BIN_RAW_BUF_DATA_SIZE * sizeof(uint8_t);
     bool allocated = false;
 
     furi_kernel_lock();
@@ -482,7 +482,7 @@ static bool
 
     bool te_ok = false;
     uint16_t gap_ind = 0;
-    uint16_t gap_delta = 0;
+    uint32_t gap_delta = 0;
     uint32_t gap = 0;
     int data_temp = 0;
     BinRAWType bin_raw_type = BinRAWTypeUnknown;
@@ -565,9 +565,11 @@ static bool
             //looking for the last occurrence of gap
             ind = instance->data_raw_ind - 1;
             while((ind > 0) &&
-                  (DURATION_DIFF(abs(instance->data_raw[ind]), (int32_t)gap) > gap_delta)) {
+                  (DURATION_DIFF((uint32_t)abs(instance->data_raw[ind]), gap) > gap_delta)) {
                 ind--;
             }
+            //nothing before the last gap, so there is nothing to divide
+            if(ind == 0) return false;
             gap_ind = ind;
         }
     }
@@ -599,7 +601,7 @@ static bool
                 }
             }
             //split into full bytes if gap is caught
-            if(DURATION_DIFF(abs(instance->data_raw[gap_ind]), (int32_t)gap) < gap_delta) {
+            if(DURATION_DIFF((uint32_t)abs(instance->data_raw[gap_ind]), gap) < gap_delta) {
                 instance->data_markup[data_markup_ind].byte_bias = ind >> 3;
                 instance->data_markup[data_markup_ind++].bit_count = bit_count;
                 bit_count = 0;
@@ -929,7 +931,7 @@ void subghz_protocol_decoder_bin_raw_data_input_rssi(
             // to clear (and nothing will be analyzed)
             if(instance->data_raw) {
                 memset(instance->data_raw, 0x00, BIN_RAW_BUF_RAW_SIZE * sizeof(int32_t));
-                memset(instance->data, 0x00, BIN_RAW_BUF_RAW_SIZE * sizeof(uint8_t));
+                memset(instance->data, 0x00, BIN_RAW_BUF_DATA_SIZE * sizeof(uint8_t));
             }
             instance->decoder.parser_step = BinRAWDecoderStepWrite;
             bin_raw_debug_tag(TAG, "RSSI\r\n");

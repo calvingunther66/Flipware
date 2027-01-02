@@ -32,6 +32,10 @@ bool subghz_tx_start(SubGhz* subghz, FlipperFormat* flipper_format) {
         SubGhzTx can_tx = subghz_txrx_radio_device_check_tx(subghz->txrx, frequency);
         subghz_dialog_message_freq_error(subghz, can_tx);
         break;
+    case SubGhzTxRxStartTxStateErrorMemory:
+        dialog_message_show_storage_error(
+            subghz->dialogs, "Not enough memory.\nDelete signals\nand try again");
+        break;
 
     default:
         return true;
