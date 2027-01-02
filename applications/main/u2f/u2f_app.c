@@ -3,6 +3,7 @@
 #include "ctap1/u2f_data.h"
 #include <furi.h>
 #include <furi_hal.h>
+#include <expansion/expansion.h>
 #include <storage/storage.h>
 #include <string.h>
 
@@ -327,11 +328,20 @@ void u2f_app_free(U2fApp* app) {
 
 int32_t u2f_app(void* p) {
     UNUSED(p);
+
+    // The app takes 92 KB. With the link to a VGM and its RPC session in memory as well, there is
+    // not enough left to start, and the Flipper reboots
+    Expansion* expansion = furi_record_open(RECORD_EXPANSION);
+    expansion_disable(expansion);
+
     U2fApp* u2f_app = u2f_app_alloc();
 
     view_dispatcher_run(u2f_app->view_dispatcher);
 
     u2f_app_free(u2f_app);
+
+    expansion_enable(expansion);
+    furi_record_close(RECORD_EXPANSION);
 
     return 0;
 }
