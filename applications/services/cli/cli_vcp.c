@@ -19,7 +19,7 @@
 
 // A shell takes 6 KB, and a failed malloc stops the Flipper. The rest is for its commands and
 // for the app that is running
-#define VCP_SHELL_MIN_FREE_HEAP  (12 * 1024U)
+#define VCP_SHELL_MIN_FREE_HEAP  (14 * 1024U)
 #define VCP_SHELL_MIN_FREE_BLOCK (CLI_SHELL_STACK_SIZE + 1024U)
 
 #ifdef CLI_VCP_TRACE
