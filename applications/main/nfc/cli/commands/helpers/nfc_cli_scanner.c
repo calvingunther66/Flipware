@@ -74,16 +74,6 @@ void nfc_cli_scanner_list_detected_protocols(NfcCliScanner* instance) {
     }
 }
 
-bool nfc_cli_scanner_protocol_was_detected(NfcCliScanner* instance, NfcProtocol protocol) {
-    furi_assert(instance);
-    furi_assert(protocol < NfcProtocolNum);
-
-    for(size_t i = 0; i < instance->protocols_detected_num; i++) {
-        if(instance->protocols_detected[i] == protocol) return true;
-    }
-    return false;
-}
-
 NfcProtocol nfc_cli_scanner_get_protocol(NfcCliScanner* instance, size_t idx) {
     furi_assert(instance);
     furi_assert(idx < instance->protocols_detected_num);

@@ -32,7 +32,7 @@ static void subghz_scene_rpc_emulation_show(SubGhz* subghz) {
     popup_set_icon(popup, 0, 12, &I_RFIDDolphinSend_97x61);
     popup_set_text(popup, subghz->file_name_tmp, 89, 44, AlignCenter, AlignTop);
 
-    view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdPopup);
+    subghz_switch_to_view(subghz, SubGhzViewIdPopup);
 
     notification_message(subghz->notifications, &sequence_display_backlight_on);
 }

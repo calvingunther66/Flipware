@@ -19,8 +19,10 @@
 #include "views/gpio_usb_uart.h"
 #include "views/gpio_i2c_scanner.h"
 #include "views/gpio_i2c_sfp.h"
+#include "views/gpio_vgm_pins.h"
 #include <assets_icons.h>
 #include <expansion/expansion.h>
+#include <coproc/coproc.h>
 
 struct GpioApp {
     Expansion* expansion;
@@ -41,6 +43,12 @@ struct GpioApp {
     GpioI2CScanner* gpio_i2c_scanner;
     GpioI2CSfp* gpio_i2c_sfp;
     UsbUartConfig* usb_uart_cfg;
+    GpioVgmPins* gpio_vgm_pins;
+
+    // The Video Game Module's screens need the expansion port, which is off in
+    // the rest of the app: they leave the coprocessor record open meanwhile
+    Coproc* coproc;
+    uint8_t vgm_i2c_pair;
 };
 
 typedef enum {
@@ -51,5 +59,11 @@ typedef enum {
     GpioAppViewUsbUartCloseRpc,
     GpioAppViewExitConfirm,
     GpioAppViewI2CScanner,
-    GpioAppViewI2CSfp
+    GpioAppViewI2CSfp,
+    GpioAppViewVgmPins,
 } GpioAppView;
+
+void gpio_scene_usb_uart_disable(GpioApp* app);
+
+/** Turns the expansion port on, for the Video Game Module's screens, and off. */
+void gpio_scene_vgm_link(GpioApp* app, bool on);

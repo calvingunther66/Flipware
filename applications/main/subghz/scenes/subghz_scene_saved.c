@@ -5,6 +5,7 @@
 void subghz_scene_saved_on_enter(void* context) {
     SubGhz* subghz = context;
     subghz_release_lazy_view(subghz, SubGhzViewIdReadRAW);
+    subghz_txrx_plugins_unload(subghz->txrx);
 
     if(subghz_load_protocol_from_file(subghz)) {
         if(subghz_get_load_type_file(subghz) == SubGhzLoadTypeFileRaw) {

@@ -8,6 +8,8 @@ Header,+,applications/services/bt/bt_service/bt_keys_storage.h,,
 Header,+,applications/services/cli/cli.h,,
 Header,+,applications/services/cli/cli_vcp.h,,
 Header,+,applications/services/coproc/coproc.h,,
+Header,+,applications/services/coproc/coproc_bus.h,,
+Header,+,applications/services/coproc/coproc_hid.h,,
 Header,+,applications/services/desktop/helpers/host_auth.h,,
 Header,+,applications/services/dialogs/dialogs.h,,
 Header,+,applications/services/dolphin/dolphin.h,,
@@ -948,7 +950,11 @@ Function,+,compress_stream_decoder_read,_Bool,"CompressStreamDecoder*, uint8_t*,
 Function,+,compress_stream_decoder_rewind,_Bool,CompressStreamDecoder*
 Function,+,compress_stream_decoder_seek,_Bool,"CompressStreamDecoder*, size_t"
 Function,+,compress_stream_decoder_tell,size_t,CompressStreamDecoder*
+Function,+,coproc_events_enable,_Bool,"Coproc*, CoprocTaskType, _Bool"
+Function,+,coproc_get_capabilities,_Bool,"Coproc*, CoprocCapabilities*"
+Function,+,coproc_get_pubsub,FuriPubSub*,Coproc*
 Function,+,coproc_is_available,_Bool,Coproc*
+Function,+,coproc_module_is_outdated,_Bool,Coproc*
 Function,+,coproc_register_fallback,void,"Coproc*, CoprocTaskType, CoprocFallbackFn, void*"
 Function,+,coproc_run,_Bool,"Coproc*, CoprocTaskType, const uint8_t*, size_t, uint8_t*, size_t*, uint32_t, _Bool*"
 Function,+,coproc_supports,_Bool,"Coproc*, CoprocTaskType"
@@ -1803,6 +1809,8 @@ Function,+,furi_hal_subghz_flush_rx,void,
 Function,+,furi_hal_subghz_flush_tx,void,
 Function,+,furi_hal_subghz_get_data_gpio,const GpioPin*,
 Function,+,furi_hal_subghz_get_lqi,uint8_t,
+Function,+,furi_hal_subghz_get_bypass_region,_Bool,
+Function,+,furi_hal_subghz_get_extended_range,_Bool,
 Function,+,furi_hal_subghz_get_rolling_counter_mult,int32_t,
 Function,+,furi_hal_subghz_get_rssi,float,
 Function,+,furi_hal_subghz_idle,void,
@@ -2153,6 +2161,8 @@ Function,+,ibutton_settings_set_write_targets,_Bool,iButtonWriteTargetMask
 Function,+,ibutton_worker_alloc,iButtonWorker*,iButtonProtocols*
 Function,+,ibutton_worker_emulate_set_callback,void,"iButtonWorker*, iButtonWorkerEmulateCallback, void*"
 Function,+,ibutton_worker_emulate_start,void,"iButtonWorker*, iButtonKey*"
+Function,+,ibutton_worker_erase_set_callback,void,"iButtonWorker*, iButtonWorkerEraseCallback, void*"
+Function,+,ibutton_worker_erase_start,void,iButtonWorker*
 Function,+,ibutton_worker_free,void,iButtonWorker*
 Function,+,ibutton_worker_get_write_chip_name,const char*,iButtonWorker*
 Function,+,ibutton_worker_read_set_callback,void,"iButtonWorker*, iButtonWorkerReadCallback, void*"

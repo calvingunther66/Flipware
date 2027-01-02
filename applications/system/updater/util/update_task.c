@@ -12,25 +12,25 @@
 
 static const char* update_task_stage_descr[] = {
     [UpdateTaskStageProgress] = "...",
-    [UpdateTaskStageReadManifest] = "Loading update manifest",
-    [UpdateTaskStageValidateDFUImage] = "Checking DFU file",
-    [UpdateTaskStageFlashWrite] = "Writing flash",
-    [UpdateTaskStageFlashValidate] = "Validating flash",
-    [UpdateTaskStageRadioImageValidate] = "Checking radio FW",
-    [UpdateTaskStageRadioErase] = "Uninstalling radio FW",
-    [UpdateTaskStageRadioWrite] = "Writing radio FW",
-    [UpdateTaskStageRadioInstall] = "Installing radio FW",
-    [UpdateTaskStageRadioBusy] = "Core 2 busy",
-    [UpdateTaskStageOBValidation] = "Validating opt. bytes",
-    [UpdateTaskStageIntBackup] = "Backing up configuration",
-    [UpdateTaskStageIntRestore] = "Restoring configuration",
+    [UpdateTaskStageReadManifest] = "Loading update info",
+    [UpdateTaskStageValidateDFUImage] = "Checking firmware file",
+    [UpdateTaskStageFlashWrite] = "Writing firmware",
+    [UpdateTaskStageFlashValidate] = "Verifying firmware",
+    [UpdateTaskStageRadioImageValidate] = "Checking radio",
+    [UpdateTaskStageRadioErase] = "Erasing radio",
+    [UpdateTaskStageRadioWrite] = "Writing radio",
+    [UpdateTaskStageRadioInstall] = "Installing radio",
+    [UpdateTaskStageRadioBusy] = "Radio chip busy",
+    [UpdateTaskStageOBValidation] = "Checking device config",
+    [UpdateTaskStageIntBackup] = "Backing up settings",
+    [UpdateTaskStageIntRestore] = "Restoring settings",
     [UpdateTaskStageResourcesFileCleanup] = "Cleaning up files",
-    [UpdateTaskStageResourcesDirCleanup] = "Cleaning up directories",
+    [UpdateTaskStageResourcesDirCleanup] = "Cleaning up folders",
     [UpdateTaskStageResourcesFileUnpack] = "Extracting resources",
     [UpdateTaskStageSplashscreenInstall] = "Installing splashscreen",
     [UpdateTaskStageCompleted] = "Restarting...",
     [UpdateTaskStageError] = "Error",
-    [UpdateTaskStageOBError] = "OB, report",
+    [UpdateTaskStageOBError] = "Config error, report",
 };
 
 static const struct {
@@ -42,141 +42,141 @@ static const struct {
         .stage = UpdateTaskStageReadManifest,
         .percent_min = 0,
         .percent_max = 13,
-        .descr = "Wrong Updater HW",
+        .descr = "Wrong hardware",
     },
     {
         .stage = UpdateTaskStageReadManifest,
         .percent_min = 14,
         .percent_max = 20,
-        .descr = "Manifest pointer error",
+        .descr = "Update path error",
     },
     {
         .stage = UpdateTaskStageReadManifest,
         .percent_min = 21,
         .percent_max = 30,
-        .descr = "Manifest load error",
+        .descr = "Update read error",
     },
     {
         .stage = UpdateTaskStageReadManifest,
         .percent_min = 31,
         .percent_max = 40,
-        .descr = "Wrong package version",
+        .descr = "Unsupported update",
     },
     {
         .stage = UpdateTaskStageReadManifest,
         .percent_min = 41,
         .percent_max = 50,
-        .descr = "HW Target mismatch",
+        .descr = "Wrong device model",
     },
     {
         .stage = UpdateTaskStageReadManifest,
         .percent_min = 51,
         .percent_max = 60,
-        .descr = "No DFU file",
+        .descr = "Missing firmware",
     },
     {
         .stage = UpdateTaskStageReadManifest,
         .percent_min = 61,
         .percent_max = 80,
-        .descr = "No Radio file",
+        .descr = "Missing radio file",
     },
 #ifndef FURI_RAM_EXEC
     {
         .stage = UpdateTaskStageIntBackup,
         .percent_min = 0,
         .percent_max = 100,
-        .descr = "FS R/W error",
+        .descr = "Backup failed",
     },
 #else
     {
         .stage = UpdateTaskStageRadioImageValidate,
         .percent_min = 0,
         .percent_max = 98,
-        .descr = "FS Read error",
+        .descr = "Storage read error",
     },
     {
         .stage = UpdateTaskStageRadioImageValidate,
         .percent_min = 99,
         .percent_max = 100,
-        .descr = "CRC mismatch",
+        .descr = "Corrupted radio",
     },
     {
         .stage = UpdateTaskStageRadioErase,
         .percent_min = 0,
         .percent_max = 30,
-        .descr = "Stack remove: cmd error",
+        .descr = "Radio erase error",
     },
     {
         .stage = UpdateTaskStageRadioErase,
         .percent_min = 31,
         .percent_max = 100,
-        .descr = "Stack remove: wait failed",
+        .descr = "Radio erase timeout",
     },
     {
         .stage = UpdateTaskStageRadioWrite,
         .percent_min = 0,
         .percent_max = 100,
-        .descr = "Stack write: error",
+        .descr = "Radio write error",
     },
     {
         .stage = UpdateTaskStageRadioInstall,
         .percent_min = 0,
         .percent_max = 10,
-        .descr = "Stack install: cmd error",
+        .descr = "Radio install error",
     },
     {
         .stage = UpdateTaskStageRadioInstall,
         .percent_min = 11,
         .percent_max = 100,
-        .descr = "Stack install: wait failed",
+        .descr = "Radio install timeout",
     },
     {
         .stage = UpdateTaskStageRadioBusy,
         .percent_min = 0,
         .percent_max = 10,
-        .descr = "Failed to start C2",
+        .descr = "Radio start failed",
     },
     {
         .stage = UpdateTaskStageRadioBusy,
         .percent_min = 11,
         .percent_max = 20,
-        .descr = "C2 FUS switch failed",
+        .descr = "Radio updater error",
     },
     {
         .stage = UpdateTaskStageRadioBusy,
         .percent_min = 21,
         .percent_max = 30,
-        .descr = "FUS operation failed",
+        .descr = "Radio update failed",
     },
     {
         .stage = UpdateTaskStageRadioBusy,
         .percent_min = 31,
         .percent_max = 100,
-        .descr = "C2 Stach switch failed",
+        .descr = "Radio switch failed",
     },
     {
         .stage = UpdateTaskStageOBValidation,
         .percent_min = 0,
         .percent_max = 100,
-        .descr = "Uncorr. value mismatch",
+        .descr = "Config mismatch",
     },
     {
         .stage = UpdateTaskStageValidateDFUImage,
         .percent_min = 0,
         .percent_max = 1,
-        .descr = "Failed to open DFU file",
+        .descr = "Cannot open image",
     },
     {
         .stage = UpdateTaskStageValidateDFUImage,
         .percent_min = 1,
         .percent_max = 97,
-        .descr = "DFU file read error",
+        .descr = "Image read error",
     },
     {
         .stage = UpdateTaskStageValidateDFUImage,
         .percent_min = 98,
         .percent_max = 100,
-        .descr = "DFU file CRC mismatch",
+        .descr = "Corrupted firmware",
     },
     {
         .stage = UpdateTaskStageFlashWrite,
@@ -188,7 +188,7 @@ static const struct {
         .stage = UpdateTaskStageFlashValidate,
         .percent_min = 0,
         .percent_max = 100,
-        .descr = "Flash compare error",
+        .descr = "Flash verify failed",
     },
 #endif
 #ifndef FURI_RAM_EXEC
@@ -196,25 +196,25 @@ static const struct {
         .stage = UpdateTaskStageIntRestore,
         .percent_min = 0,
         .percent_max = 100,
-        .descr = "SD card I/O error",
+        .descr = "SD card error",
     },
     {
         .stage = UpdateTaskStageResourcesFileCleanup,
         .percent_min = 0,
         .percent_max = 100,
-        .descr = "SD card I/O error",
+        .descr = "SD card error",
     },
     {
         .stage = UpdateTaskStageResourcesDirCleanup,
         .percent_min = 0,
         .percent_max = 100,
-        .descr = "SD card I/O error",
+        .descr = "SD card error",
     },
     {
         .stage = UpdateTaskStageResourcesFileUnpack,
         .percent_min = 0,
         .percent_max = 100,
-        .descr = "SD card I/O error",
+        .descr = "SD card error",
     },
 #endif
 };
@@ -564,9 +564,4 @@ bool update_task_is_running(UpdateTask* update_task) {
 UpdateTaskState const* update_task_get_state(UpdateTask* update_task) {
     furi_assert(update_task);
     return &update_task->state;
-}
-
-UpdateManifest const* update_task_get_manifest(UpdateTask* update_task) {
-    furi_assert(update_task);
-    return update_task->manifest;
 }

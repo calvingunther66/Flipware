@@ -2,6 +2,7 @@
 #include <furi_hal_os.h>
 
 #include <furi.h>
+#include "furi_hal_flash_i.h"
 #include <FreeRTOS.h>
 
 #include <stm32wbxx.h>
@@ -104,14 +105,6 @@ FURI_ALWAYS_INLINE static void
 
 FURI_ALWAYS_INLINE static void furi_hal_interrupt_clear_pending(FuriHalInterruptId index) {
     NVIC_ClearPendingIRQ(furi_hal_interrupt_irqn[index]);
-}
-
-FURI_ALWAYS_INLINE static void furi_hal_interrupt_get_pending(FuriHalInterruptId index) {
-    NVIC_GetPendingIRQ(furi_hal_interrupt_irqn[index]);
-}
-
-FURI_ALWAYS_INLINE static void furi_hal_interrupt_set_pending(FuriHalInterruptId index) {
-    NVIC_SetPendingIRQ(furi_hal_interrupt_irqn[index]);
 }
 
 FURI_ALWAYS_INLINE static void furi_hal_interrupt_disable(FuriHalInterruptId index) {
@@ -284,6 +277,7 @@ void RCC_IRQHandler(void) {
 }
 
 void NMI_Handler(void) {
+    if(furi_hal_flash_nmi_handler()) return;
     if(LL_RCC_IsActiveFlag_HSECSS()) {
         LL_RCC_ClearFlag_HSECSS();
         FURI_LOG_E(TAG, "HSE CSS fired: resetting system");

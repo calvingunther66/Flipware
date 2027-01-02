@@ -146,9 +146,11 @@ void subghz_environment_reset_keeloq(SubGhzEnvironment* instance) {
     subghz_keystore_reset_kl(instance->keystore);
 }
 
-static bool subghz_environment_has_fal_ext(const char* name) {
+// Protocol bundles only. "_rx" ones may be left on the SD card from an earlier version
+static bool subghz_environment_is_bundle(const char* name) {
     size_t len = strlen(name);
-    return len > 4 && strcmp(name + len - 4, ".fal") == 0;
+    return len > 7 && strncmp(name, "subghz_plugin_", 14) == 0 &&
+           strcmp(name + len - 4, ".fal") == 0 && strcmp(name + len - 7, "_rx.fal") != 0;
 }
 
 static void subghz_environment_ensure_plugin_assets(Storage* storage) {
@@ -185,7 +187,7 @@ static size_t subghz_environment_scan_plugin_dir(Storage* storage, char*** out_n
     if(storage_dir_open(dir, SUBGHZ_ENV_PLUGINS_DIR)) {
         char buf[128];
         while(storage_dir_read(dir, NULL, buf, sizeof(buf))) {
-            if(!subghz_environment_has_fal_ext(buf)) continue;
+            if(!subghz_environment_is_bundle(buf)) continue;
             if(name_count == name_cap) {
                 size_t new_cap = name_cap ? name_cap * 2 : 8;
                 names = realloc(names, new_cap * sizeof(char*));
@@ -203,11 +205,24 @@ static size_t subghz_environment_scan_plugin_dir(Storage* storage, char*** out_n
     return name_count;
 }
 
+// A firmware that has the protocols of the first bundle has all of them, so none is needed
+static bool subghz_environment_is_built_in(PluginManager* manager) {
+    const SubGhzProtocolPlugin* first = plugin_manager_get_ep(manager, 0);
+    return first && first->count &&
+           subghz_protocol_registry_get_by_name(&subghz_protocol_registry, first->items[0]->name);
+}
+
 bool subghz_environment_load_plugins(SubGhzEnvironment* instance) {
     furi_check(instance);
 
     subghz_environment_unload_plugins(instance);
     instance->protocol_registry = &subghz_protocol_registry;
+
+    // Princeton is in a bundle. The library in the module slot has those of every bundle, see
+    // applications/main/subghz/plugins/slot_registry.c
+    if(subghz_protocol_registry_get_by_name(&subghz_protocol_registry, "Princeton")) {
+        return true;
+    }
 
     Storage* storage = furi_record_open(RECORD_STORAGE);
     char** names = NULL;
@@ -261,6 +276,13 @@ bool subghz_environment_load_plugins(SubGhzEnvironment* instance) {
                         free(names[k]);
                     }
                     break;
+                } else if(subghz_environment_is_built_in(plugins->manager)) {
+                    for(size_t k = i; k < name_count; k++) {
+                        free(names[k]);
+                    }
+                    plugin_manager_free(plugins->manager);
+                    plugins->manager = NULL;
+                    break;
                 }
             } else {
                 FURI_LOG_W(
@@ -277,9 +299,9 @@ bool subghz_environment_load_plugins(SubGhzEnvironment* instance) {
     free(names);
     furi_record_close(RECORD_STORAGE);
 
-    uint32_t loaded = plugin_manager_get_count(plugins->manager);
+    uint32_t loaded = plugins->manager ? plugin_manager_get_count(plugins->manager) : 0;
     if(loaded == 0) {
-        plugin_manager_free(plugins->manager);
+        if(plugins->manager) plugin_manager_free(plugins->manager);
         free(plugins);
         return false;
     }

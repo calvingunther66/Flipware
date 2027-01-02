@@ -99,6 +99,7 @@ static void subghz_load_custom_presets(SubGhzSetting* setting) {
 #define SUBGHZ_LAZY_VIEW_GETTER(fn_name, RetType, field, view_id, alloc_call, get_view_call) \
     RetType* fn_name(SubGhz* subghz) {                                                       \
         furi_assert(subghz);                                                                 \
+        subghz->views_to_release &= ~(1UL << (view_id));                                     \
         if(!subghz->field) {                                                                 \
             subghz->field = (alloc_call);                                                    \
             view_dispatcher_add_view(                                                        \
@@ -196,8 +197,7 @@ SUBGHZ_LAZY_VIEW_GETTER(
     subghz_read_raw_get_view)
 #endif
 
-void subghz_release_lazy_view(SubGhz* subghz, SubGhzViewId view_id) {
-    furi_assert(subghz);
+static void subghz_free_lazy_view(SubGhz* subghz, SubGhzViewId view_id) {
     SubGhzViewId id = view_id;
     switch(view_id) {
         SUBGHZ_RELEASE_CASE(SubGhzViewIdPopup, popup, popup_free);
@@ -222,6 +222,29 @@ void subghz_release_lazy_view(SubGhz* subghz, SubGhzViewId view_id) {
 #endif
     default:
         break;
+    }
+}
+
+void subghz_release_lazy_view(SubGhz* subghz, SubGhzViewId view_id) {
+    furi_assert(subghz);
+    if(view_id == subghz->current_view) {
+        // Removing the view on screen stops the view dispatcher, which closes the app. A scene's
+        // on_exit runs before the next scene shows its view, so this one is freed after that.
+        subghz->views_to_release |= 1UL << view_id;
+    } else {
+        subghz_free_lazy_view(subghz, view_id);
+    }
+}
+
+void subghz_switch_to_view(SubGhz* subghz, SubGhzViewId view_id) {
+    furi_assert(subghz);
+    view_dispatcher_switch_to_view(subghz->view_dispatcher, view_id);
+    subghz->current_view = view_id;
+
+    uint32_t to_release = subghz->views_to_release & ~(1UL << view_id);
+    subghz->views_to_release = 0;
+    for(uint32_t i = 0; to_release; i++, to_release >>= 1) {
+        if(to_release & 1UL) subghz_free_lazy_view(subghz, i);
     }
 }
 
@@ -299,13 +322,13 @@ SubGhz* subghz_alloc(bool alloc_for_tx_only) {
             subghz->last_settings->frequency = last_frequency;
         }
 
-        subghz_txrx_set_plugins_follow_preset(subghz->txrx, true);
         subghz_txrx_set_preset_internal(
             subghz->txrx,
             subghz->last_settings->frequency,
             subghz->last_settings->preset_index,
             subghz->tx_power);
         subghz->history = subghz_history_alloc();
+        subghz->history_mutex = furi_mutex_alloc(FuriMutexTypeNormal);
     }
 
     subghz_rx_key_state_set(subghz, SubGhzRxKeyStateIDLE);
@@ -395,7 +418,7 @@ void subghz_free(SubGhz* subghz, bool alloc_for_tx_only) {
 #endif
     };
     for(size_t i = 0; i < COUNT_OF(lazy_views); i++) {
-        subghz_release_lazy_view(subghz, lazy_views[i]);
+        subghz_free_lazy_view(subghz, lazy_views[i]);
     }
 
     // Scene manager
@@ -414,6 +437,7 @@ void subghz_free(SubGhz* subghz, bool alloc_for_tx_only) {
 
     if(!alloc_for_tx_only) {
         subghz_history_free(subghz->history);
+        furi_mutex_free(subghz->history_mutex);
     }
 
 #else
@@ -529,6 +553,8 @@ int32_t subghz_app(char* p) {
 
     view_dispatcher_run(subghz->view_dispatcher);
 
+    scene_manager_stop(subghz->scene_manager);
+
     if(subghz->timer) {
         furi_timer_stop(subghz->timer);
         furi_timer_free(subghz->timer);
@@ -566,6 +592,8 @@ int32_t subghz_add_manually(void* p) {
     scene_manager_next_scene(subghz->scene_manager, SubGhzSceneSetType);
 
     view_dispatcher_run(subghz->view_dispatcher);
+
+    scene_manager_stop(subghz->scene_manager);
 
     subghz_free(subghz, alloc_for_tx);
 

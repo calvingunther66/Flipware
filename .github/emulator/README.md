@@ -11,10 +11,16 @@ with the Flipper Zero board), and runs these checks, each in its own job with a
 | `emulator / emulator (smoke)` | `scripts/smoke_test.py` | boots, SD card, buttons, screen, USB CLI, IR, Sub-GHz, RFID, iButton, NFC, reboot |
 | `emulator / emulator (update)` | `scripts/update_check.py` | an update package installs through the firmware's updater |
 | `emulator / emulator (vgm)` | `scripts/vgm_check.py --coproc` | the Video Game Module link and Flipware's coprocessor offload |
+| `emulator / emulator (vgm2)` | `vgm_v2.py` (in this folder) | version 2 of the coprocessor protocol: hello, windows, events, buses on the breakout pins (from the CLI, a script and the GPIO app), Bad KB and a remote with an air mouse on the module's USB port, a module that restarts. FlipperEmu's own module speaks version 1 |
+| `emulator / emulator (bench)` | `vgm_bench.py` (in this folder) | the VGM Bench app and `vgm la` with a modelled bench: captures, waveform, decoders, VCD file, scope, generator. The screens are compared with `vgm_bench_screens/`; after a wanted change, `--golden` writes them anew and `--shots DIR` keeps pictures |
 | `emulator / emulator (ble)` | `scripts/ble_check.py` | the radio stack starts, a phone pairs, RPC over BLE |
 | `emulator / emulator (uart)` | `scripts/uart_check.py` | the header's serial ports and the expansion link |
 | `emulator / emulator (lock)` | `scripts/lock_check.py` | a module on the expansion port cannot unlock a PIN-locked Flipper |
+| `emulator / emulator (slots)` | `slots_check.py` (in this folder) | NFC, Sub-GHz and RFID load into flash when needed, and again after damage, a bad SD card or a power loss halfway; see `documentation/ModuleSlots.md` |
 | `emulator / emulator (fwbugs)` | `scripts/fwbugs_check.py` | the storage RPC, the ISO14443-3B dump and the NFC app's exit survive the inputs that used to crash them (FW-01, FW-02, FW-06; its FW-04/19 fuzz run is off until FW-05 is fixed; see `documentation/FirmwareBugTriage.md`) |
+| `emulator / emulator (ram)` | this repository's `scripts/ram_headroom_check.py` | free heap at idle, in Sub-GHz, NFC, Bad KB and an SD app, and Sub-GHz Read with a phone connected keeps 10 KB and lives through 56 signals (see `documentation/RamHeadroom.md`) |
+| `emulator / emulator (subghz)` | this repository's `scripts/subghz_read_check.py` | Sub-GHz Read decodes the unit tests' recorded remotes at 433, 315 and 868 MHz, a received signal opens, is sent and leaves Read working, and signals that come while one or the settings are open don't crash the app and are in the list after (see `documentation/SubGhzPlugins.md`) |
+| `emulator / emulator (menus)` | this repository's `scripts/menu_style_check.py` | every main-menu style loads from the SD card, moves and opens an app, and the menu shows List without the style's file (see `documentation/MenuStylePlugins.md`) |
 
 Make a job a required check in the `dev` ruleset only after several green runs, and
 use the name in the table exactly: a required name that never reports blocks every pull
@@ -39,8 +45,8 @@ short-lived (1-day) workflow artifact.
   pull request builds and tests an ephemeral local artifact without pushing to GHCR, and
   merging to `dev` publishes the new image to GHCR for subsequent runs. Nothing else
   changes by itself, so a FlipperEmu push cannot turn Flipware's pull requests red.
-- `run-check.sh` is not in the image: the workflow mounts it, so a change to how the
-  checks are run does not rebuild QEMU.
+- `run-check.sh`, `slots_check.py` and `vgm_v2.py` are not in the image: the workflow
+  mounts this folder, so a change to how the checks are run does not rebuild QEMU.
 - The image is built on Python 3.13: FlipperEmu's launcher needs 3.13 or newer (3.12's
   argparse rejects commands such as `uart send --hex 41 42`).
 - Pull requests from forks run the emulator checks too: they only need read-only pulls

@@ -138,6 +138,14 @@ bool furi_hal_nfc_event_wait_for_specific_irq(
     uint32_t timeout_ms);
 
 /**
+ * @brief Calculate ISO14443-A listener TX end wait timeout for a given bit length.
+ *
+ * @param[in] tx_bits transmit data size, in bits.
+ * @returns timeout in milliseconds (rounded-up frame duration at 106 kbit/s plus margin).
+ */
+uint32_t furi_hal_nfc_iso14443a_listener_tx_timeout_ms(size_t tx_bits);
+
+/**
  * @brief Wait for any event to occur.
  *
  * This function is common to all technologies.

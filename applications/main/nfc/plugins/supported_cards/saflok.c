@@ -76,7 +76,7 @@ static SaflokKeyLevel key_levels[] = {
 const char* weekdays[] =
     {"Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"};
 
-static MfClassicKeyPair saflok_1k_keys[] = {
+static const MfClassicKeyPair saflok_1k_keys[] = {
     {.a = 0x000000000000, .b = 0xffffffffffff}, // 000
     {.a = 0x2a2c13cc242a, .b = 0xffffffffffff}, // 001
     {.a = 0xffffffffffff, .b = 0xffffffffffff}, // 002
@@ -224,31 +224,38 @@ static bool saflok_read(Nfc* nfc, NfcDevice* device) {
     nfc_device_copy_data(device, NfcProtocolMfClassic, data);
 
     do {
-        MfClassicType type = MfClassicType1k;
-        MfClassicError error = mf_classic_poller_sync_detect_type(nfc, &type);
-        if(error != MfClassicErrorNone) break;
-        data->type = type;
-
-        size_t uid_len;
+        size_t uid_len = 0;
         const uint8_t* uid = mf_classic_get_uid(data, &uid_len);
+        if(uid_len != UID_LENGTH) break;
         FURI_LOG_D(
             TAG, "Saflok: UID identified: %02X%02X%02X%02X", uid[0], uid[1], uid[2], uid[3]);
-        if(uid_len != UID_LENGTH) break;
 
         uint8_t key[KEY_LENGTH];
         generate_saflok_key(uid, key);
         uint64_t num_key = bit_lib_bytes_to_num_be(key, KEY_LENGTH);
         FURI_LOG_D(TAG, "Saflok: Key generated for UID: %012llX", num_key);
 
-        for(size_t i = 0; i < mf_classic_get_total_sectors_num(data->type); i++) {
-            if(saflok_1k_keys[i].a == 0x000000000000) {
-                saflok_1k_keys[i].a = num_key;
-            }
+        MfClassicKey sec0_key = {};
+        memcpy(sec0_key.data, key, sizeof(sec0_key.data));
+        MfClassicAuthContext auth_ctx = {};
+        MfClassicError error =
+            mf_classic_poller_sync_auth(nfc, 0, &sec0_key, MfClassicKeyTypeA, &auth_ctx);
+        if(error != MfClassicErrorNone) {
+            FURI_LOG_D(TAG, "Saflok: Failed to auth sector 0: %d", error);
+            break;
         }
+
+        MfClassicType type = MfClassicType1k;
+        error = mf_classic_poller_sync_detect_type(nfc, &type);
+        if(error != MfClassicErrorNone) break;
+        if(type != MfClassicType1k) break;
+        data->type = type;
 
         MfClassicDeviceKeys keys = {};
         for(size_t i = 0; i < mf_classic_get_total_sectors_num(data->type); i++) {
-            bit_lib_num_to_bytes_be(saflok_1k_keys[i].a, sizeof(MfClassicKey), keys.key_a[i].data);
+            uint64_t key_a = (saflok_1k_keys[i].a == 0x000000000000) ? num_key :
+                                                                       saflok_1k_keys[i].a;
+            bit_lib_num_to_bytes_be(key_a, sizeof(MfClassicKey), keys.key_a[i].data);
             FURI_BIT_SET(keys.key_a_mask, i);
             bit_lib_num_to_bytes_be(saflok_1k_keys[i].b, sizeof(MfClassicKey), keys.key_b[i].data);
             FURI_BIT_SET(keys.key_b_mask, i);

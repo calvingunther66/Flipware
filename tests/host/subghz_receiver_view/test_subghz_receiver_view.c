@@ -90,6 +90,10 @@ struct FuriTimer {
     uint32_t last_ticks;
 };
 
+struct FuriMutex {
+    int depth;
+};
+
 static View* g_active_view = NULL;
 static size_t g_timer_start_total = 0;
 static size_t g_timer_start_while_locked = 0;
@@ -193,6 +197,22 @@ FuriStatus furi_timer_start(FuriTimer* instance, uint32_t ticks) {
 FuriStatus furi_timer_stop(FuriTimer* instance) {
     assert(instance != NULL);
     instance->stop_count++;
+    return FuriStatusOk;
+}
+
+/* Not recursive, as in the scene: taking it twice would hang the app */
+FuriStatus furi_mutex_acquire(FuriMutex* instance, uint32_t timeout) {
+    assert(instance != NULL);
+    assert(timeout == FuriWaitForever);
+    assert(instance->depth == 0);
+    instance->depth++;
+    return FuriStatusOk;
+}
+
+FuriStatus furi_mutex_release(FuriMutex* instance) {
+    assert(instance != NULL);
+    assert(instance->depth == 1);
+    instance->depth--;
     return FuriStatusOk;
 }
 
@@ -346,6 +366,8 @@ static float g_radio_rssi = -100.0f;
 static uint16_t g_history_items = 0;
 static bool g_history_full = false;
 static size_t g_free_heap = 65536;
+static size_t g_heap_per_item = 0;
+static SubGhzReceiverCallback g_rx_callback = NULL;
 
 uint32_t furi_hal_rtc_get_timestamp(void) {
     return g_rtc_timestamp;
@@ -356,7 +378,7 @@ void furi_hal_rtc_get_datetime(DateTime* datetime) {
 }
 
 size_t memmgr_get_free_heap(void) {
-    return g_free_heap;
+    return g_free_heap - g_heap_per_item * g_history_items;
 }
 
 void* furi_record_open(const char* name) {
@@ -419,6 +441,14 @@ SubGhzViewReceiver* subghz_get_receiver(SubGhz* subghz) {
 void subghz_release_lazy_view(SubGhz* subghz, SubGhzViewId view_id) {
     UNUSED(subghz);
     UNUSED(view_id);
+}
+
+void subghz_switch_to_view(SubGhz* subghz, SubGhzViewId view_id) {
+    view_dispatcher_switch_to_view(subghz->view_dispatcher, view_id);
+}
+
+void subghz_txrx_plugins_load(SubGhzTxRx* instance) {
+    UNUSED(instance);
 }
 
 void subghz_rx_key_state_set(SubGhz* subghz, SubGhzRxKeyState state) {
@@ -605,10 +635,14 @@ uint32_t subghz_history_get_hash_data(SubGhzHistory* instance, uint16_t idx) {
     return 0;
 }
 
-const SubGhzProtocol* subghz_history_get_protocol(SubGhzHistory* instance, uint16_t idx) {
+bool subghz_history_is_protocol(
+    SubGhzHistory* instance,
+    uint16_t idx,
+    const SubGhzProtocol* protocol) {
     UNUSED(instance);
     UNUSED(idx);
-    return NULL;
+    UNUSED(protocol);
+    return false;
 }
 
 DateTime subghz_history_get_datetime(SubGhzHistory* instance, uint16_t idx) {
@@ -736,8 +770,8 @@ void subghz_txrx_set_rx_callback(
     SubGhzReceiverCallback callback,
     void* context) {
     UNUSED(instance);
-    UNUSED(callback);
     UNUSED(context);
+    g_rx_callback = callback;
 }
 
 void subghz_txrx_speaker_set_state(SubGhzTxRx* instance, SubGhzSpeakerState state) {
@@ -1050,7 +1084,8 @@ static void test_add_item_to_menu_flattened(void) {
 
 /* ---- Test 4: Scene-level idle ticks with hopping and GPS ---- */
 static void test_scene_receiver_idle_ticks(void) {
-    SubGhz subghz = {0};
+    FuriMutex mutex = {0};
+    SubGhz subghz = {.history_mutex = &mutex};
     SubGhzLastSettings settings = {0};
     SubGhzGPS gps = {0};
     subghz.last_settings = &settings;
@@ -1153,11 +1188,80 @@ static void test_scene_receiver_idle_ticks(void) {
     subghz_view_receiver_free(subghz.subghz_receiver);
 }
 
+/* ---- Test 5: Signals that come while another scene is open and the list is freed ---- */
+static void test_scene_receiver_list_away(void) {
+    FuriMutex mutex = {0};
+    SubGhz subghz = {.history_mutex = &mutex};
+    SubGhzLastSettings settings = {.frequency = 433920000, .delete_old_signals = true};
+    SubGhzProtocol protocol = {.name = "Test", .type = SubGhzProtocolTypeStatic};
+    SubGhzProtocolDecoderBase decoder = {.protocol = &protocol};
+    subghz.last_settings = &settings;
+    subghz.subghz_receiver = subghz_view_receiver_alloc();
+    subghz.rx_key_state = SubGhzRxKeyStateIDLE;
+    g_history_items = 0;
+    g_history_full = false;
+    g_rx_callback = NULL;
+
+    subghz_scene_receiver_on_enter(&subghz);
+    assert(subghz.receiver_list_shown);
+    assert(g_rx_callback != NULL);
+    for(int i = 0; i < 3; i++) {
+        g_rx_callback(NULL, &decoder, &subghz);
+    }
+    assert(g_history_items == 3);
+    subghz_view_receiver_set_idx_menu(subghz.subghz_receiver, 2);
+    assert(subghz_view_receiver_get_idx_menu(subghz.subghz_receiver) == 2);
+    subghz.idx_menu_chosen = 2;
+
+    /* The app frees the list view on the way out, so any use of it crashes here */
+    subghz_scene_receiver_on_exit(&subghz);
+    assert(!subghz.receiver_list_shown);
+    subghz_view_receiver_free(subghz.subghz_receiver);
+    subghz.subghz_receiver = NULL;
+    subghz.remove_duplicates = true;
+    for(int i = 0; i < 2; i++) {
+        g_rx_callback(NULL, &decoder, &subghz);
+    }
+    assert(mutex.depth == 0);
+    assert(g_history_items == 5);
+    assert(subghz.idx_menu_chosen == 2);
+
+    /* Short of memory: the oldest signals go until the list fits again too, and
+       the chosen one stays chosen. 5 left need 8 KB + 640 + 144 * 6 = 9696. */
+    g_history_items = 10;
+    subghz.idx_menu_chosen = 7;
+    g_heap_per_item = 1024;
+    g_free_heap = 9696 + 5 * 1024;
+    g_rx_callback(NULL, &decoder, &subghz);
+    assert(g_history_items == 6);
+    assert(subghz.idx_menu_chosen == 2);
+
+    /* Without deleting old ones a signal that has no room is not added */
+    settings.delete_old_signals = false;
+    g_rx_callback(NULL, &decoder, &subghz);
+    assert(g_history_items == 6);
+    assert(mutex.depth == 0);
+
+    /* Back in Read: the list is made from the history again */
+    g_heap_per_item = 0;
+    g_free_heap = 65536;
+    subghz.subghz_receiver = subghz_view_receiver_alloc();
+    subghz_scene_receiver_on_enter(&subghz);
+    assert(subghz.receiver_list_shown);
+    assert(subghz_view_receiver_get_idx_menu(subghz.subghz_receiver) == 2);
+    subghz_view_receiver_set_idx_menu(subghz.subghz_receiver, 5);
+    assert(subghz_view_receiver_get_idx_menu(subghz.subghz_receiver) == 5);
+
+    furi_timer_free(subghz.timer);
+    subghz_view_receiver_free(subghz.subghz_receiver);
+}
+
 int main(void) {
     test_rssi_gating();
     test_statusbar_batching_and_gating();
     test_add_item_to_menu_flattened();
     test_scene_receiver_idle_ticks();
+    test_scene_receiver_list_away();
 
 #ifdef WRAP_ALLOCATORS
     printf("subghz_receiver_view host tests passed (wrap + zero-alloc verified)\n");

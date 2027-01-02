@@ -32,23 +32,36 @@ void di_key(const uint8_t* uid, MfClassicKey* key) {
 static bool disney_infinity_read(Nfc* nfc, NfcDevice* device) {
     furi_assert(nfc);
     furi_assert(device);
-    size_t* uid_len = 0;
+    size_t uid_len = 0;
     bool is_read = false;
     MfClassicData* data = mf_classic_alloc();
 
     nfc_device_copy_data(device, NfcProtocolMfClassic, data);
-    const uint8_t* uid_bytes = mf_classic_get_uid(data, uid_len);
+    const uint8_t* uid_bytes = mf_classic_get_uid(data, &uid_len);
     MfClassicDeviceKeys keys = {};
 
     do {
+        if(uid_len != UID_LEN) break;
+
+        MfClassicKey key = {};
+        di_key(uid_bytes, &key);
+
+        MfClassicAuthContext auth_ctx = {};
+        MfClassicError error =
+            mf_classic_poller_sync_auth(nfc, 0, &key, MfClassicKeyTypeA, &auth_ctx);
+        if(error != MfClassicErrorNone) {
+            FURI_LOG_D(TAG, "Failed to auth sector 0: %d", error);
+            break;
+        }
+
         MfClassicType type = MfClassicTypeMini;
-        MfClassicError error = mf_classic_poller_sync_detect_type(nfc, &type);
+        error = mf_classic_poller_sync_detect_type(nfc, &type);
         if(error != MfClassicErrorNone) break;
 
         data->type = type;
         for(size_t i = 0; i < mf_classic_get_total_sectors_num(data->type); i++) {
-            di_key(uid_bytes, &keys.key_a[i]);
-            di_key(uid_bytes, &keys.key_b[i]);
+            keys.key_a[i] = key;
+            keys.key_b[i] = key;
             FURI_BIT_SET(keys.key_a_mask, i);
             FURI_BIT_SET(keys.key_b_mask, i);
         }
@@ -71,16 +84,18 @@ static bool disney_infinity_read(Nfc* nfc, NfcDevice* device) {
 
 static bool disney_infinity_parse(const NfcDevice* device, FuriString* parsed_data) {
     furi_assert(device);
-    size_t* uid_len = 0;
+    size_t uid_len = 0;
     bool parsed = false;
     FuriString* name = furi_string_alloc();
     const uint8_t verify_sector = 0;
     MfClassicKey key = {};
 
     const MfClassicData* data = nfc_device_get_data(device, NfcProtocolMfClassic);
-    const uint8_t* uid_bytes = mf_classic_get_uid(data, uid_len);
+    const uint8_t* uid_bytes = mf_classic_get_uid(data, &uid_len);
 
     do {
+        if(uid_len != UID_LEN) break;
+
         // verify key
         MfClassicSectorTrailer* sec_tr =
             mf_classic_get_sector_trailer_by_sector(data, verify_sector);

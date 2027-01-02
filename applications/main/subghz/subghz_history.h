@@ -37,13 +37,19 @@ void subghz_history_delete_item(SubGhzHistory* instance, uint16_t idx);
  */
 uint32_t subghz_history_get_hash_data(SubGhzHistory* instance, uint16_t idx);
 
-/** Get protocol pointer to history[idx]
+/** Is history[idx] a signal of this protocol?
+ *
+ * Compared by name: the protocol can come from a plugin that was loaded again meanwhile.
  * 
  * @param instance - SubGhzHistory instance
  * @param idx      - record index
- * @return proto   - protocol pointer
+ * @param protocol - protocol to compare with
+ * @return true if it is
  */
-const SubGhzProtocol* subghz_history_get_protocol(SubGhzHistory* instance, uint16_t idx);
+bool subghz_history_is_protocol(
+    SubGhzHistory* instance,
+    uint16_t idx,
+    const SubGhzProtocol* protocol);
 
 /** Get repeat count to history[idx]
  * 
@@ -53,23 +59,7 @@ const SubGhzProtocol* subghz_history_get_protocol(SubGhzHistory* instance, uint1
 */
 uint16_t subghz_history_get_repeats(SubGhzHistory* instance, uint16_t idx);
 
-/** Get frequency to history[idx]
- * 
- * @param instance  - SubGhzHistory instance
- * @param idx       - record index  
- * @return frequency - frequency Hz
- */
-uint32_t subghz_history_get_frequency(SubGhzHistory* instance, uint16_t idx);
-
 SubGhzRadioPreset* subghz_history_get_radio_preset(SubGhzHistory* instance, uint16_t idx);
-
-/** Get preset to history[idx]
- * 
- * @param instance  - SubGhzHistory instance
- * @param idx       - record index  
- * @return preset   - preset name
- */
-const char* subghz_history_get_preset(SubGhzHistory* instance, uint16_t idx);
 
 /** Get history index write 
  * 

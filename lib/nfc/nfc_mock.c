@@ -9,7 +9,7 @@
 
 #include <furi/furi.h>
 
-#define NFC_MAX_BUFFER_SIZE (256)
+#define NFC_MAX_BUFFER_SIZE (258)
 
 typedef enum {
     NfcTransportLogLevelWarning,

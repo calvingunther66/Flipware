@@ -15,6 +15,7 @@
 #include <elf.h>
 #include <flipper_application/elf/elf_file.h>
 #include <flipper_application/elf/elf_file_i.h>
+#include <flipper_application/module_slots/module_slot_i.h>
 #include <loader/firmware_api/firmware_api.h>
 #include <notification/notification_messages.h>
 
@@ -33,12 +34,39 @@ uint32_t elf_symbolname_hash(const char* s) {
 }
 
 static uint32_t g_last_resolved_hash = 0;
+static Elf32_Addr g_resolved_address = 0x08000001;
 
 static bool mock_resolver(const ElfApiInterface* interface, uint32_t hash, Elf32_Addr* address) {
     (void)interface;
     g_last_resolved_hash = hash;
-    *address = 0x08000001;
+    *address = g_resolved_address;
     return true;
+}
+
+/* Module slots: addresses from here on are in the slot with bit 1 */
+#define MOCK_SLOT_ADDRESS (0x080AC000U)
+#define MOCK_SLOT_BIT     (1U << 1)
+
+static int g_slot_users = 0;
+static int g_slot_acquires = 0;
+
+uint8_t module_slot_of_address(Elf32_Addr address) {
+    return address >= MOCK_SLOT_ADDRESS ? MOCK_SLOT_BIT : 0;
+}
+
+void module_slot_acquire(uint8_t slot_bits) {
+    assert(slot_bits == MOCK_SLOT_BIT);
+    g_slot_users++;
+    g_slot_acquires++;
+}
+
+void module_slot_release(uint8_t slot_bits) {
+    if(!slot_bits) return;
+    assert(slot_bits == MOCK_SLOT_BIT);
+    g_slot_users--;
+}
+
+void module_slot_clear_error(void) {
 }
 
 static const ElfApiInterface mock_api_interface = {
@@ -1315,6 +1343,50 @@ static void test_truncated_strtab_termination(void) {
     arena_destroy();
 }
 
+/* A file that imports from a library in a module slot holds the slot until it is freed */
+static void test_module_slot_held_while_loaded(void) {
+    MalformedFapOpts opts = {
+        .text_size = 16,
+        .text_align = 4,
+        .use_std_rel = true,
+        .std_rel = {.r_offset = 0, .r_info = ELF32_R_INFO(1, R_ARM_ABS32)},
+    };
+    const struct {
+        Elf32_Addr address;
+        int r_type;
+        int acquires;
+        bool loads;
+    } cases[] = {
+        {0x08000001, R_ARM_ABS32, 0, true}, /* Resident function: no slot */
+        {MOCK_SLOT_ADDRESS + 1, R_ARM_ABS32, 1, true},
+        {MOCK_SLOT_ADDRESS + 1, 0xFF, 1, false}, /* The load fails after the import */
+    };
+
+    for(size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+        arena_init();
+        g_resolved_address = cases[i].address;
+        g_slot_acquires = 0;
+        opts.std_rel.r_info = ELF32_R_INFO(1, cases[i].r_type);
+        FapFixture fx = build_custom_reloc_fap(&opts);
+        Storage st = storage_from_fixture(&fx, 0);
+        FlipperApplication* app = flipper_application_alloc(&st, &mock_api_interface);
+        assert(
+            flipper_application_preload(app, "/ext/apps/slot.fap") ==
+            FlipperApplicationPreloadStatusSuccess);
+        assert(g_slot_users == 0);
+        const bool loaded = flipper_application_map_to_memory(app) ==
+                            FlipperApplicationLoadStatusSuccess;
+        assert(loaded == cases[i].loads);
+        assert(g_slot_acquires == cases[i].acquires);
+        assert(g_slot_users == cases[i].acquires);
+        flipper_application_free(app);
+        assert(g_slot_users == 0);
+        free(fx.data);
+        arena_destroy();
+    }
+    g_resolved_address = 0x08000001;
+}
+
 int main(void) {
     test_20_section_fap_ipc_budget();
     test_large_shstrtab_fallback();
@@ -1326,6 +1398,7 @@ int main(void) {
     test_fast_rel_text_oob_missing_sec_and_bad_type();
     test_section_size_overflow_and_alignment();
     test_truncated_strtab_termination();
+    test_module_slot_held_while_loaded();
     puts("elf_section_batch host tests passed");
     return 0;
 }

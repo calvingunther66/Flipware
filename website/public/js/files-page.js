@@ -21,6 +21,7 @@ import {
 } from "./flipper/packs.js";
 import {
   transferFocus,
+  setBusyButtonState,
   setDisabledWithFocus,
   setHiddenWithFocus,
   captureFocusKey,
@@ -362,6 +363,10 @@ function setEditorError(message, { link = null } = {}) {
   }
 }
 
+function busyExplorerFocusFallbacks() {
+  return [document.querySelector(".file-table-wrap"), $("connect"), $("main")];
+}
+
 function cancelTransferFocusFallbacks() {
   return [
     firstInteractiveRowControl(),
@@ -510,27 +515,26 @@ function refreshControls() {
   const disconnectBtn = $("disconnect");
 
   const connectBlocked = state.busy || connection.connecting;
-  connectBtn.disabled = false;
-  if (connectBlocked) connectBtn.setAttribute("aria-disabled", "true");
-  else connectBtn.removeAttribute("aria-disabled");
+  const controlFallbacks = state.busy ? busyExplorerFocusFallbacks : cancelTransferFocusFallbacks;
+  setBusyButtonState(connectBtn, connectBlocked);
   connectBtn.textContent = connection.reconnecting
     ? "Reconnecting…"
     : connection.connecting
       ? "Connecting…"
       : "Connect";
-  disconnectBtn.disabled = state.busy || connection.connecting;
-  $("root-ext").disabled = state.busy || !connected;
-  $("root-int").disabled = state.busy || !connected;
-  if ($("refresh-btn")) $("refresh-btn").disabled = state.busy || !connected;
+  setDisabledWithFocus(disconnectBtn, state.busy || connection.connecting, controlFallbacks);
+  setDisabledWithFocus($("root-ext"), state.busy || !connected, controlFallbacks);
+  setDisabledWithFocus($("root-int"), state.busy || !connected, controlFallbacks);
+  setDisabledWithFocus($("refresh-btn"), state.busy || !connected, controlFallbacks);
   if ($("toggle-hidden-btn")) {
-    $("toggle-hidden-btn").disabled = state.busy || !connected;
+    setDisabledWithFocus($("toggle-hidden-btn"), state.busy || !connected, controlFallbacks);
     $("toggle-hidden-btn").setAttribute("aria-pressed", String(state.showHidden));
   }
-  $("upload-btn").disabled = state.busy || !connected;
-  $("upload-folder-btn").disabled = state.busy || !connected;
-  $("mkdir-btn").disabled = state.busy || !connected;
-  $("backup-btn").disabled = state.busy || !connected;
-  $("restore-btn").disabled = state.busy || !connected;
+  setDisabledWithFocus($("upload-btn"), state.busy || !connected, controlFallbacks);
+  setDisabledWithFocus($("upload-folder-btn"), state.busy || !connected, controlFallbacks);
+  setDisabledWithFocus($("mkdir-btn"), state.busy || !connected, controlFallbacks);
+  setDisabledWithFocus($("backup-btn"), state.busy || !connected, controlFallbacks);
+  setDisabledWithFocus($("restore-btn"), state.busy || !connected, controlFallbacks);
 
   const editorDialog = $("editor-dialog");
   const editorOpen = Boolean(
@@ -550,7 +554,7 @@ function refreshControls() {
     connectedBar.hidden = true;
     explorer.hidden = true;
   }
-  if ($("live-screen-btn")) $("live-screen-btn").disabled = state.busy || !connected;
+  setDisabledWithFocus($("live-screen-btn"), state.busy || !connected, controlFallbacks);
   if (remote) remote.syncDisabled();
   const editorSave = $("editor-save");
   const editorClose = $("editor-close");
@@ -562,25 +566,22 @@ function refreshControls() {
   const plotterOpenUnsaved = $("waveform-plotter-open-unsaved");
   const plotterCancel = $("waveform-plotter-cancel");
   const showDisconnectBanner = Boolean(state.editor && !connected);
+  const editorControlFallbacks = () => [
+    showDisconnectBanner ? editorReconnect : null,
+    $("editor-textarea"),
+    $("waveform-canvas"),
+    editorClose,
+    editorDialog,
+  ];
 
   if (editorSave) {
-    const saveDisabled = state.busy || !connected;
-    if (saveDisabled && document.activeElement === editorSave) {
-      const target =
-        (showDisconnectBanner && isFocusable(editorReconnect) && editorReconnect) ||
-        (isFocusable($("editor-textarea")) && $("editor-textarea")) ||
-        editorClose;
-      if (isFocusable(target)) target.focus();
-    }
-    editorSave.disabled = saveDisabled;
+    setDisabledWithFocus(editorSave, state.busy || !connected, editorControlFallbacks);
   }
-  if (editorClose) editorClose.disabled = state.busy;
-  if (editorDownloadCopy) editorDownloadCopy.disabled = state.busy;
-  if (editorCopyText) editorCopyText.disabled = state.busy;
+  setDisabledWithFocus(editorClose, state.busy, editorControlFallbacks);
+  setDisabledWithFocus(editorDownloadCopy, state.busy, editorControlFallbacks);
+  setDisabledWithFocus(editorCopyText, state.busy, editorControlFallbacks);
   if (editorReconnect) {
-    editorReconnect.disabled = false;
-    if (connectBlocked) editorReconnect.setAttribute("aria-disabled", "true");
-    else editorReconnect.removeAttribute("aria-disabled");
+    setBusyButtonState(editorReconnect, connectBlocked);
     editorReconnect.textContent = connection.reconnecting
       ? "Reconnecting…"
       : connection.connecting
@@ -589,12 +590,11 @@ function refreshControls() {
   }
   if (editorDisconnectBanner) {
     const wasHidden = editorDisconnectBanner.hidden;
-    if (!showDisconnectBanner && !wasHidden) {
-      transferFocus(editorDisconnectBanner, editorSave) ||
-        transferFocus(editorDisconnectBanner, $("editor-textarea")) ||
-        transferFocus(editorDisconnectBanner, editorClose);
-    }
-    editorDisconnectBanner.hidden = !showDisconnectBanner;
+    setHiddenWithFocus(editorDisconnectBanner, !showDisconnectBanner, [
+      editorSave,
+      $("editor-textarea"),
+      editorClose,
+    ]);
     if (showDisconnectBanner && wasHidden && editorOpen) {
       announceAssertive(
         "Flipper disconnected. Your unsaved edits are still here. Reconnect to save back to your Flipper, or keep a local copy.",
@@ -602,9 +602,16 @@ function refreshControls() {
       );
     }
   }
-  if (plotterSaveOpen) plotterSaveOpen.disabled = state.busy || !connected;
-  if (plotterOpenUnsaved) plotterOpenUnsaved.disabled = state.busy;
-  if (plotterCancel) plotterCancel.disabled = state.busy;
+  if (plotterSaveOpen) {
+    if (!connected) {
+      setBusyButtonState(plotterSaveOpen, false);
+      setDisabledWithFocus(plotterSaveOpen, true, editorControlFallbacks);
+    } else {
+      setBusyButtonState(plotterSaveOpen, state.busy);
+    }
+  }
+  setDisabledWithFocus(plotterOpenUnsaved, state.busy, editorControlFallbacks);
+  setDisabledWithFocus(plotterCancel, state.busy, editorControlFallbacks);
 
   $("root-ext").setAttribute("aria-pressed", String(state.root === "/ext"));
   $("root-int").setAttribute("aria-pressed", String(state.root === "/int"));
@@ -909,34 +916,36 @@ function syncRowSelection() {
 function syncBusyState() {
   refreshControls();
   if (!state.session) return;
+  const fallbacks = state.busy ? busyExplorerFocusFallbacks : cancelTransferFocusFallbacks;
   const nav = $("breadcrumbs");
   if (nav) {
     for (const btn of nav.querySelectorAll('.crumb-btn:not([aria-current="location"])')) {
-      btn.disabled = state.busy;
+      setDisabledWithFocus(btn, state.busy, fallbacks);
     }
   }
   const tbody = $("file-list");
   if (tbody) {
     for (const el of tbody.querySelectorAll("button, input")) {
-      el.disabled = state.busy;
+      setDisabledWithFocus(el, state.busy, fallbacks);
     }
   }
 }
 
 function syncSelectAll() {
+  const fallbacks = state.busy ? busyExplorerFocusFallbacks : cancelTransferFocusFallbacks;
   const all = $("select-all");
   if (all) {
     const totalCount = visibleEntries().length;
     const selectedCount = state.selected.size;
-    all.disabled = state.busy || totalCount === 0;
+    setDisabledWithFocus(all, state.busy || totalCount === 0, fallbacks);
     all.checked = totalCount > 0 && selectedCount === totalCount;
     all.indeterminate = selectedCount > 0 && selectedCount < totalCount;
   }
   const delBtn = $("delete-selected-btn");
   if (delBtn) {
     const count = state.selected.size;
-    delBtn.hidden = !state.session || count === 0;
-    delBtn.disabled = state.busy || !state.session || count === 0;
+    setHiddenWithFocus(delBtn, !state.session || count === 0, fallbacks);
+    setDisabledWithFocus(delBtn, state.busy || !state.session || count === 0, fallbacks);
     delBtn.textContent = `Delete selected (${count})`;
   }
 }
@@ -2961,7 +2970,13 @@ function init() {
   }
   if ($("waveform-plotter-save-open")) {
     $("waveform-plotter-save-open").addEventListener("click", async () => {
-      if (!state.editor || state.editor.isBinary || state.busy) return;
+      if (
+        !state.editor ||
+        state.editor.isBinary ||
+        state.busy ||
+        $("waveform-plotter-save-open")?.getAttribute("aria-disabled") === "true"
+      )
+        return;
       const { entry, fullPath, editable } = state.editor;
       const text = editable ? $("editor-textarea").value : state.editor.originalText;
       const saved = await saveEditor({ closeOnSuccess: false });

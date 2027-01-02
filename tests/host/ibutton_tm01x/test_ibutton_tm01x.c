@@ -71,6 +71,9 @@ struct Power {
     int dummy;
 };
 static struct Power g_power;
+static bool g_otg_enabled = false;
+static int g_otg_enable_count = 0;
+static int g_otg_disable_count = 0;
 
 void* furi_record_open(const char* name) {
     assert(strcmp(name, RECORD_POWER) == 0);
@@ -83,7 +86,12 @@ void furi_record_close(const char* name) {
 
 void power_enable_otg(Power* power, bool enable) {
     (void)power;
-    (void)enable;
+    g_otg_enabled = enable;
+    if(enable) {
+        g_otg_enable_count++;
+    } else {
+        g_otg_disable_count++;
+    }
 }
 
 /* =========================================================================
@@ -185,6 +193,8 @@ typedef enum {
     MockTm01xStateWriteRom,
     MockTm01xStateReadRom,
     MockTm01xStateWaitFinalizeBit,
+    MockTm01xStateUnlockByte2,
+    MockTm01xStateUnlockMode,
 } MockTm01xState;
 
 struct OneWireHost {
@@ -208,6 +218,10 @@ static struct {
     uint8_t finalize_cmd;
     bool read_rom_after_finalize;
     bool corrupt_readback;
+    bool refuse_unlock;
+    int unlock_verify_delay_resets;
+    int unlock_attempts_seen;
+    uint8_t last_unlock_cmd;
 
     uint8_t written_bits[64];
     size_t written_bit_count;
@@ -220,6 +234,9 @@ static void mock_tm01x_reset_state(void) {
     g_tm01x.present = true;
     g_tick = 0;
     g_dwt.CYCCNT = 0;
+    g_otg_enabled = false;
+    g_otg_enable_count = 0;
+    g_otg_disable_count = 0;
 }
 
 OneWireHost* onewire_host_alloc(const GpioPin* gpio_pin) {
@@ -255,11 +272,34 @@ bool onewire_host_reset(OneWireHost* host) {
     if(!g_tm01x.present || g_tm01x.finalized) {
         return false;
     }
+    if(g_tm01x.unlock_verify_delay_resets > 0) {
+        g_tm01x.unlock_verify_delay_resets--;
+        return false;
+    }
     return true;
 }
 
 void onewire_host_write(OneWireHost* host, uint8_t value) {
     (void)host;
+    if(g_tm01x.state == MockTm01xStateUnlockByte2) {
+        assert(value == 0x74);
+        g_tm01x.state = MockTm01xStateUnlockMode;
+        return;
+    }
+    if(g_tm01x.state == MockTm01xStateUnlockMode) {
+        assert(value == 0xCA || value == 0xCB);
+        g_tm01x.unlock_attempts_seen++;
+        g_tm01x.last_unlock_cmd = value;
+        if(g_tm01x.finalized && !g_tm01x.refuse_unlock && value == g_tm01x.finalize_cmd) {
+            g_tm01x.finalized = false;
+        }
+        g_tm01x.state = MockTm01xStateIdle;
+        return;
+    }
+    if(value == 0xD2) {
+        g_tm01x.state = MockTm01xStateUnlockByte2;
+        return;
+    }
     if(g_tm01x.finalized) {
         if(value == 0x33) g_tm01x.read_rom_after_finalize = true;
         return;
@@ -465,9 +505,26 @@ void ibutton_worker_switch_mode(iButtonWorker* worker, iButtonWorkerMode mode) {
 }
 
 bool ibutton_protocols_read(iButtonProtocols* protocols, iButtonKey* key) {
-    (void)protocols;
-    (void)key;
+    iButtonProtocolLocalId local_id = iButtonProtocolIdInvalid;
+    iButtonProtocolData* data = ibutton_key_get_protocol_data(key);
+    if(ibutton_protocol_group_misc.read(protocols->misc_group, data, &local_id)) {
+        ibutton_key_set_protocol_id(key, local_id);
+        return true;
+    }
+    ibutton_key_set_protocol_id(key, iButtonProtocolIdInvalid);
     return false;
+}
+
+size_t ibutton_protocols_get_max_data_size(iButtonProtocols* protocols) {
+    return ibutton_protocol_group_misc.get_max_data_size(protocols->misc_group);
+}
+
+iButtonProtocolId ibutton_protocols_get_id_by_name(iButtonProtocols* protocols, const char* name) {
+    iButtonProtocolLocalId local_id = iButtonProtocolIdInvalid;
+    if(ibutton_protocol_group_misc.get_id_by_name(protocols->misc_group, &local_id, name)) {
+        return local_id;
+    }
+    return iButtonProtocolIdInvalid;
 }
 
 void ibutton_protocols_emulate_start(iButtonProtocols* protocols, iButtonKey* key) {
@@ -857,18 +914,214 @@ static void test_disabled_tm01x_reports_no_enabled_target(void) {
     ibutton_protocol_group_misc.free(protocols.misc_group);
 }
 
+typedef struct {
+    iButtonWorkerEraseResult events[16];
+    size_t count;
+    bool called_in_critical;
+} WorkerEraseRecorder;
+
+static void record_worker_erase_cb(void* ctx, iButtonWorkerEraseResult result) {
+    WorkerEraseRecorder* rec = ctx;
+    assert(rec->count < 16);
+    rec->events[rec->count++] = result;
+    if(g_critical_depth != 0) rec->called_in_critical = true;
+}
+
+static void test_tm01x_unlock_cyfral_and_metakom(void) {
+    OneWireHost* host = onewire_host_alloc(&gpio_ibutton);
+
+    /* Cyfral finalize -> check_dallas false -> wrong mode fails -> Cyfral unlock succeeds -> writable */
+    mock_tm01x_reset_state();
+    assert(tm01x_write_cyfral(host, 0xDEADBEEF) == true);
+    assert(g_tm01x.finalized == true);
+    assert(tm01x_check_dallas(host) == false);
+
+    assert(tm01x_unlock(host, Tm01xModeMetakom) == false);
+    assert(g_tm01x.finalized == true);
+
+    g_tm01x.unlock_verify_delay_resets = 2; /* Exercises retryable presence verification */
+    assert(tm01x_unlock(host, Tm01xModeCyfral) == true);
+    assert(g_tm01x.finalized == false);
+    assert(g_tm01x.last_unlock_cmd == 0xCA);
+    assert(tm01x_check_dallas(host) == true);
+
+    const uint8_t dallas_rom[8] = {0x01, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0x11, 0x22};
+    assert(tm01x_write_dallas(host, dallas_rom, sizeof(dallas_rom)) == true);
+
+    /* Metakom finalize -> unlock with 0xCB succeeds */
+    mock_tm01x_reset_state();
+    assert(tm01x_write_metakom(host, 0xAA5533CC) == true);
+    assert(g_tm01x.finalized == true);
+    assert(tm01x_unlock(host, Tm01xModeMetakom) == true);
+    assert(g_tm01x.finalized == false);
+    assert(g_tm01x.last_unlock_cmd == 0xCB);
+    assert(tm01x_check_dallas(host) == true);
+
+    /* All-0x00 and all-0xFF ROMs are rejected by tm01x_check_dallas */
+    mock_tm01x_reset_state();
+    memset(g_tm01x.stored_rom, 0x00, sizeof(g_tm01x.stored_rom));
+    assert(tm01x_check_dallas(host) == false);
+    memset(g_tm01x.stored_rom, 0xFF, sizeof(g_tm01x.stored_rom));
+    assert(tm01x_check_dallas(host) == false);
+
+    onewire_host_free(host);
+}
+
+static void test_worker_erase_cyfral_and_metakom(void) {
+    iButtonProtocols protocols = {
+        .misc_group = ibutton_protocol_group_misc.alloc(),
+    };
+
+    /* Case 1: Finalized Cyfral TM01x blank */
+    mock_tm01x_reset_state();
+    mock_comp_reset();
+    g_tm01x.finalized = true;
+    g_tm01x.finalize_cmd = 0xCA;
+    g_tm01x.stored_rom[0] = 0x55;
+    g_comp.mode = MockCompModeCyfral;
+    g_comp.cyfral_data = 0x1234;
+
+    WorkerEraseRecorder rec = {0};
+    iButtonWorker worker = {
+        .protocols = &protocols,
+        .mode_index = iButtonWorkerModeErase,
+        .erase_cb = record_worker_erase_cb,
+        .cb_ctx = &rec,
+    };
+
+    g_switched_mode = iButtonWorkerModeErase;
+    ibutton_worker_modes[iButtonWorkerModeErase].start(&worker);
+    assert(g_otg_enabled == true);
+    assert(g_otg_enable_count == 1);
+
+    ibutton_worker_modes[iButtonWorkerModeErase].tick(&worker);
+    assert(rec.called_in_critical == false);
+    assert(g_critical_depth == 0);
+    assert(rec.count == 3);
+    assert(rec.events[0] == iButtonWorkerEraseDetecting);
+    assert(rec.events[1] == iButtonWorkerEraseErasing);
+    assert(rec.events[2] == iButtonWorkerEraseSuccess);
+    assert(g_switched_mode == iButtonWorkerModeIdle);
+    assert(g_tm01x.finalized == false);
+    assert(g_tm01x.last_unlock_cmd == 0xCA);
+
+    ibutton_worker_modes[iButtonWorkerModeErase].stop(&worker);
+    assert(g_otg_enabled == false);
+    assert(g_otg_disable_count == 1);
+    assert(worker.erase_host == NULL);
+    assert(worker.erase_key == NULL);
+
+    /* Case 2: Finalized Metakom TM01x blank */
+    mock_tm01x_reset_state();
+    mock_comp_reset();
+    g_tm01x.finalized = true;
+    g_tm01x.finalize_cmd = 0xCB;
+    g_tm01x.stored_rom[0] = 0xAA;
+    g_comp.mode = MockCompModeMetakom;
+    g_comp.metakom_data = 0xAA5533CC;
+
+    memset(&rec, 0, sizeof(rec));
+    g_switched_mode = iButtonWorkerModeErase;
+    ibutton_worker_modes[iButtonWorkerModeErase].start(&worker);
+    ibutton_worker_modes[iButtonWorkerModeErase].tick(&worker);
+
+    assert(rec.count == 3);
+    assert(rec.events[0] == iButtonWorkerEraseDetecting);
+    assert(rec.events[1] == iButtonWorkerEraseErasing);
+    assert(rec.events[2] == iButtonWorkerEraseSuccess);
+    assert(g_switched_mode == iButtonWorkerModeIdle);
+    assert(g_tm01x.finalized == false);
+    assert(g_tm01x.last_unlock_cmd == 0xCB);
+
+    ibutton_worker_modes[iButtonWorkerModeErase].stop(&worker);
+    assert(g_otg_enabled == false);
+
+    ibutton_protocol_group_misc.free(protocols.misc_group);
+}
+
+static void test_worker_erase_already_writable_and_failure(void) {
+    iButtonProtocols protocols = {
+        .misc_group = ibutton_protocol_group_misc.alloc(),
+    };
+
+    /* Case 1: Already writable Dallas blank - must not send unlock */
+    mock_tm01x_reset_state();
+    mock_comp_reset();
+    g_tm01x.finalized = false;
+    g_tm01x.stored_rom[0] = 0x01;
+    g_tm01x.stored_rom[1] = 0x42;
+
+    WorkerEraseRecorder rec = {0};
+    iButtonWorker worker = {
+        .protocols = &protocols,
+        .mode_index = iButtonWorkerModeErase,
+        .erase_cb = record_worker_erase_cb,
+        .cb_ctx = &rec,
+    };
+
+    ibutton_worker_modes[iButtonWorkerModeErase].start(&worker);
+    ibutton_worker_modes[iButtonWorkerModeErase].tick(&worker);
+    /* Second tick while still held must not spam duplicate AlreadyWritable events */
+    ibutton_worker_modes[iButtonWorkerModeErase].tick(&worker);
+    assert(rec.count == 1);
+    assert(rec.events[0] == iButtonWorkerEraseAlreadyWritable);
+    assert(g_tm01x.unlock_attempts_seen == 0);
+
+    /* Removing the key returns to Waiting */
+    g_tm01x.present = false;
+    ibutton_worker_modes[iButtonWorkerModeErase].tick(&worker);
+    assert(rec.count == 2);
+    assert(rec.events[1] == iButtonWorkerEraseWaiting);
+
+    /* Case 2: Non-TM01x Cyfral key fails unlock and stays Failure until lifted */
+    mock_tm01x_reset_state();
+    mock_comp_reset();
+    g_tm01x.finalized = true;
+    g_tm01x.finalize_cmd = 0xCA;
+    g_tm01x.refuse_unlock = true;
+    g_comp.mode = MockCompModeCyfral;
+    g_comp.cyfral_data = 0x1234;
+
+    memset(&rec, 0, sizeof(rec));
+    ibutton_worker_modes[iButtonWorkerModeErase].tick(&worker);
+    assert(rec.count == 3);
+    assert(rec.events[0] == iButtonWorkerEraseDetecting);
+    assert(rec.events[1] == iButtonWorkerEraseErasing);
+    assert(rec.events[2] == iButtonWorkerEraseFailure);
+    assert(g_tm01x.unlock_attempts_seen == 3);
+
+    /* Still held: no repeated unlock attempts or UI flicker */
+    ibutton_worker_modes[iButtonWorkerModeErase].tick(&worker);
+    assert(rec.count == 3);
+    assert(g_tm01x.unlock_attempts_seen == 3);
+
+    /* Lifted: returns to Waiting */
+    g_comp.mode = MockCompModeNone;
+    ibutton_worker_modes[iButtonWorkerModeErase].tick(&worker);
+    assert(rec.count == 4);
+    assert(rec.events[3] == iButtonWorkerEraseWaiting);
+
+    ibutton_worker_modes[iButtonWorkerModeErase].stop(&worker);
+    assert(g_otg_enabled == false);
+
+    ibutton_protocol_group_misc.free(protocols.misc_group);
+}
+
 int main(void) {
     test_tm01x_write_cyfral_protocol();
     test_tm01x_write_metakom_protocol();
     test_tm01x_write_prefinalize_verify_failure_does_not_finalize();
     test_tm01x_write_no_presence_returns_false();
     test_tm01x_write_dallas_unchanged();
+    test_tm01x_unlock_cyfral_and_metakom();
     test_misc_group_features_and_write_targets();
     test_misc_group_write_cyfral_end_to_end();
     test_misc_group_write_metakom_end_to_end();
     test_misc_group_write_comparator_mismatch_fails();
     test_misc_group_metakom_odd_parity_rejected();
     test_disabled_tm01x_reports_no_enabled_target();
+    test_worker_erase_cyfral_and_metakom();
+    test_worker_erase_already_writable_and_failure();
     printf("ibutton_tm01x: all tests passed\n");
     return 0;
 }

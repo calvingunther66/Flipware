@@ -5,8 +5,8 @@
 #
 #   run-check.sh CHECK FIRMWARE_DIR OUT_DIR
 #
-# CHECK is one of smoke, update, vgm, ble, uart, lock, fwbugs. FIRMWARE_DIR is searched
-# for flipper-z-f7-update-*.tgz. The check's output goes to OUT_DIR/CHECK.log;
+# CHECK is one of the checks in the case below. FIRMWARE_DIR is
+# searched for flipper-z-f7-update-*.tgz. The check's output goes to OUT_DIR/CHECK.log;
 # when it fails, the logs, screenshots and recordings of its emulated devices
 # are put in OUT_DIR as well. Exit status is the check's (124 when it ran past
 # CHECK_TIMEOUT seconds, 660 unless set).
@@ -16,6 +16,9 @@ check="${1:?usage: run-check.sh CHECK FIRMWARE_DIR OUT_DIR}"
 fwdir="${2:?usage: run-check.sh CHECK FIRMWARE_DIR OUT_DIR}"
 out="${3:?usage: run-check.sh CHECK FIRMWARE_DIR OUT_DIR}"
 emu="${FLIPPEREMU_HOME:-/opt/flipperemu}"
+export FLIPPEREMU_HOME="$emu"
+here="$(cd "$(dirname "$0")" && pwd -P)"
+repo="$(cd "$here/../.." && pwd -P)"
 
 fw="$(find "$fwdir" -name 'flipper-z-f7-update-*.tgz' | sort | head -n1)"
 if [ -z "$fw" ] ; then
@@ -30,10 +33,16 @@ case "$check" in
     smoke)  cmd=(python3 scripts/smoke_test.py "$fw" --out "$out/screens" --keep) ;;
     update) cmd=(python3 scripts/update_check.py "$fw" --keep) ;;
     vgm)    cmd=(python3 scripts/vgm_check.py "$fw" --coproc) ;;
+    vgm2)   cmd=(python3 "$here/vgm_v2.py" "$fw") ;;
+    bench)  cmd=(python3 "$here/vgm_bench.py" "$fw") ;;
     ble)    cmd=(python3 scripts/ble_check.py "$fw" --keep) ;;
     uart)   cmd=(python3 scripts/uart_check.py "$fw" --keep) ;;
     lock)   cmd=(python3 scripts/lock_check.py "$fw" --keep) ;;
+    slots)  cmd=(python3 "$here/slots_check.py" "$fw" --keep) ;;
     fwbugs) cmd=(python3 scripts/fwbugs_check.py "$fw" --keep) ;;
+    ram)    cmd=(python3 "$repo/scripts/ram_headroom_check.py" "$fw" --keep) ;;
+    subghz) cmd=(python3 "$repo/scripts/subghz_read_check.py" "$fw" --keep) ;;
+    menus)  cmd=(python3 "$repo/scripts/menu_style_check.py" "$fw" --keep) ;;
     *)
         echo "Unknown check: $check"
         exit 2

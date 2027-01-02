@@ -4,6 +4,14 @@ Roadmap 2.3, issue [#47](https://github.com/calvingunther66/Flipware/issues/47).
 Part 1 moved the 29 previously disabled decoders into SD plugins; Part 2 moved 43
 built-in protocols out of firmware flash and added Option C (`subghz_environment_load_plugins`).
 
+> The Sub-GHz library now runs from a flash slot, and its image there has every protocol of
+> every bundle ([ModuleSlots.md](ModuleSlots.md)). They take no RAM for their code, and
+> nothing is loaded from the SD card for them, so none is left out for lack of memory. In the
+> app a bundle is still the unit that is chosen by modulation and that Protocol Plugins
+> switches off. The `.fal` files are still built, for apps that carry their own copy of the
+> library (Quac!, ESubGHz Chat, ULC Relay). A new protocol goes into its bundle and into
+> `plugins/slot_registry.c`.
+
 ## Why
 
 The Sub-GHz app already runs from the SD card, but its protocol library stays in the
@@ -39,19 +47,18 @@ Part 1 added `subghz_block_generic_serialize_common` (API 87.4 to 87.5). Part 2 
 
 ## What is a plugin
 
-`applications/main/subghz/plugins/` holds 14 bundles: 7 from Part 1 (29 protocols) and
-7 from Part 2 (43 protocols). Each is one `.fal`, one `PLUGIN` app in `application.fam`
-(`subghz_plugin_<id>`, `fal_embedded`, requires `subghz`), and one entry point that
-lists its protocols:
+`applications/main/subghz/plugins/` holds 14 bundles. Each is one `.fal`, one `PLUGIN` app in
+`application.fam` (`subghz_plugin_<id>`, `fal_embedded`, requires `subghz`), and one entry point
+that lists its protocols:
 
 | Bundle | Protocols | Modulation |
 | --- | --- | --- |
-| `remotes1` | GateTX, Nice FLO, CAME, CAME TWEE, Nero Sketch, iDo 117/111, Hormann HSM, Nero Radio | AM |
-| `remotes2` | Princeton, Linear, MegaCode, Holtek, Cham_Code, Power Smart, BETT, Doitrand | AM |
-| `remotes3` | Honeywell Sec, Honeywell, Magellan, Intertechno_V3, Clemsa, SMC5326, LinearDelta3, Dooya | AM |
+| `remotes1` | Princeton, Holtek, Nice FLO, CAME, GateTX, SMC5326, Intertechno_V3, Dooya | AM |
+| `remotes2` | CAME TWEE, Nero Sketch, Nero Radio, iDo 117/111, Hormann HSM, BETT, Doitrand, Power Smart, Clemsa | AM |
+| `remotes3` | Honeywell Sec, Honeywell, Linear, LinearDelta3, MegaCode, Cham_Code, Allstar Firefly | AM |
 | `ht12x` | Holtek_HT12X | AM \| FM |
 | `remotes4` | Mastercode, Legrand, Dickert_MAHS, GangQi, Marantec24, Hollarm, Hay21, Revers_RB2 | AM |
-| `remotes5` | Feron, Roger, Elplast, Treadmill37, Doorbell32, KeyFinder, KeyFinder2, Nord ICE, Allstar Firefly | AM |
+| `remotes5` | Magellan, Feron, Roger, Elplast, Treadmill37, Doorbell32, KeyFinder, KeyFinder2, Nord ICE | AM |
 | `ws1` | inFactory-TH, ThermoPRO-TX4, Nexus-TH, GT-WT02, GT-WT03, Acurite-606TX, Acurite-609TXC, Acurite-986, Bresser-3CH | AM |
 | `ws2` | LaCrosse_TX, TX141THBv2, Oregon2, Oregon3, Acurite 592TXR, Ambient_Weather | AM |
 | `ws3` | Solight TE44, Auriol HG06061, Oregon-v1, TX8300, Wendox W6726, Auriol AHFL, Kedsum-TH, EMOS E601x, Acurite 5n1, Vauno-EN8822C | AM |
@@ -65,11 +72,9 @@ The plugin side is `plugins/subghz_protocol_plugin.h`: a plugin returns a
 `SubGhzProtocolPlugin` (a list of `SubGhzProtocol` pointers in feed order) through the
 usual `FlipperAppPluginDescriptor`.
 
-The bundles were chosen so that the order the decoders see pulses is the one the
-firmware list had (`Honeywell Sec` before `Honeywell`, `Bresser-3CH` before `LaCrosse_TX`,
-`Solight TE44` before `Auriol HG06061`), with everyday remote bundles listed ahead of
-weather stations so core remotes load first if heap is tight, and so that nothing but
-the loader's table has to know which protocol is where.
+The table keeps the feed order decoders rely on (`Honeywell Sec` before `Honeywell`, `Bresser-3CH`
+before `LaCrosse_TX`, `Solight TE44` before `Auriol HG06061`). Nothing but the loader's table has to
+know which protocol is where.
 
 ## The loader
 
@@ -82,25 +87,31 @@ a protocol without loading all of them.
   followed by the protocols of the loaded bundles, and the app gives that to the
   environment. Everything that already looks protocols up by name or index (receiver,
   transmitter, Add Manually through `subghz_transmitter_alloc_init`) works unchanged.
+- **Built in.** When the registry of the library has a bundle's protocols itself, as in the module
+  slot, "loading" the bundle only adds them to the app's registry. No file is opened and none of
+  the checks on memory apply. The environment helper below then has nothing to do.
 - **By modulation.** The app asks for the bundles that suit the preset in use: AM bundles
   for `AM270` and `AM650`, FM bundles for `FM238`, `FM476`, `FM12K` and custom presets
-  with FM, FSK or MSK in the name. Bundles for the other modulation are unloaded. Not by
-  frequency: the receiver hops between 315, 433 and 868 MHz with the same preset, and a
-  decoder that is not in the loaded set would miss signals while it does.
-- **When.** At start of the app (default preset), when the preset is set with the radio
-  idle (receiver settings, loading a `.sub` file), and when receiving starts. A
-  change while the radio is in use waits for the next start of receiving.
+  with FM, FSK or MSK in the name. Bundles for the other modulation are unloaded.
+- **When.** When receiving starts in Read, and in Decode RAW. Opening the app loads nothing, and
+  Read RAW, Saved and the Frequency Analyzer unload all bundles, since they decode nothing and
+  can use the memory. A change of settings waits for the next start of receiving.
+- **KeeLoq keys first.** The manufacturer keys (9 KB) are read before the bundles are loaded.
+  They are not read when less than 22 KB is free, and then a KeeLoq remote shows up without its
+  manufacturer.
 - **Rebuilding the receiver.** A receiver has one decoder per protocol, and those decoders
   run plugin code. So the receiver is always freed first, the plugins change, and a new
   receiver is allocated from the new registry, with the callback and filters it had. The
-  history of decoded signals keeps strings, not decoders, so it is untouched.
-- **Opening a saved file.** A `.sub` file whose protocol lives in a bundle that is not
-  loaded (an FM file while an AM preset is set, or a bundle that was disabled) loads that
-  one bundle for the file and keeps it until the app closes.
+  history of decoded signals keeps strings and a hash of the protocol's name, not decoders or
+  pointers into a plugin, so it is untouched.
+- **Opening one signal.** A `.sub` file, or a received signal whose bundle is not loaded any more,
+  loads that one bundle and keeps it until receiving is set up again. If memory is short, the
+  bundles loaded for receiving are unloaded for it, and the next start of receiving brings them
+  back.
 - **RAM guard.** Two checks keep the app alive. Before a bundle is loaded the free heap
   has to cover half the file size (only the loaded sections go to RAM) plus a 28 KiB
-  reserve (`SUBGHZ_PLUGINS_HEAP_RESERVE`, keeping room for `SubGhzReceiver`,
-  `SubGhzWorker`, active RPC/screen-stream sessions, and capture headroom). After the
+  reserve (`SUBGHZ_PLUGINS_HEAP_RESERVE`, for the receiver's decoders, the worker and capture
+  headroom; 14 KiB when it is for one signal). After the
   load, a bundle that left less than the 28 KiB reserve is unloaded again. A bundle that
   does not fit is skipped, logged (`SubGhzPlugins`), and surfaced as a non-blocking
   warning in Sub-GHz Read so the app keeps running with what is loaded. The first device
@@ -110,8 +121,8 @@ a protocol without loading all of them.
   by preset, and `subghz_txrx_gen_data_protocol()` calls `subghz_txrx_ensure_protocol()`
   to load only the single bundle for the selected protocol on demand (even if disabled).
 - **Environment helper (Option C).** `subghz_environment_load_plugins(env)` loads `.fal`
-  bundles from `/ext/apps_assets/subghz/plugins` in sorted order while keeping a 12 KiB
-  heap reserve, attaches the composed registry to `env`, and falls back cleanly to
+  bundles (`subghz_plugin_*`) from `/ext/apps_assets/subghz/plugins` in sorted order while keeping
+  a 12 KiB heap reserve, attaches the composed registry to `env`, and falls back cleanly to
   `subghz_protocol_registry` when the plugin directory is missing. `subghz_environment_unload_plugins(env)`
   (and `subghz_environment_free(env)`) unloads them again. `subghz_cli`, `js_subghz`, and
   `subghz_test` use this helper.
@@ -128,13 +139,12 @@ a protocol without loading all of them.
   protocols, not a crash. Protocols that are not found are reported the way they always
   were.
 
-## Receive-only
+## Calls
 
-The bundles are the decoders and the encoders that sit in the same source files.
-Three of the protocols (Nexus-TH, Acurite 592TXR and Hormann BiSecur) carry the `Send`
-flag from their sources; nothing was changed there. A saved
-file of one of them can be sent while its bundle is loaded, because the transmitter finds
-it in the same registry. The roadmap asks for receive-only, and that is what is tested.
+Apps are built with `-mlong-calls`: every call loads the address of the function from memory and
+jumps to it. The ELF loader can also patch plain `BL` calls, with one trampoline per firmware
+function that is used, so the Sub-GHz app and its bundles are built with `-mno-long-calls`. That
+takes 4 KB off the app and about 5 % off a bundle.
 
 ## Adding or moving a protocol
 
@@ -152,15 +162,18 @@ it in the same registry. The roadmap asks for receive-only, and that is what is 
 
 ## Tests
 
-- `tests/host/subghz_plugins`: the table, the sources and the manifest agree.
+- `tests/host/subghz_plugins`: the table, the sources and the manifest agree; which files the
+  loader opens and when.
+- `scripts/subghz_read_check.py` (the `subghz` emulator check): Read decodes the unit tests'
+  recorded remotes in the running app, also while a received signal or the settings are open.
 - Unit tests (`applications/debug/unit_tests/tests/subghz/subghz_test.c`): `subghz_test_init()`
   and `subghz_plugins_decoders_test` load the `.fal` bundles via
   `subghz_environment_load_plugins()`, verify all firmware and plugin decoders/encoders
   (including the 29 Part 1 decoders and 43 Part 2 decoders), and decode the captures.
 
-## Future
+## Before the module slot
 
-- A per-bundle RAM readout, if the full AM set turns out to be too much next to the
-  app on a real device.
-- Splitting `ws_generic.c` out is not possible without plugin-to-plugin linking; if the
-  duplicated 3 x 1.6 KiB matters, merge the weather bundles.
+The bundles used to be loaded into RAM for the app too. There was room for about half of them, so
+they were loaded in the order of the band in use and without their encoders, from a second,
+receive-only file each. With the library in the slot nothing needs that, and it was removed.
+`_rx.fal` files that an earlier version left on the SD card are ignored.

@@ -72,6 +72,8 @@ void subghz_scene_read_raw_callback_end_tx(void* context) {
 
 void subghz_scene_read_raw_on_enter(void* context) {
     SubGhz* subghz = context;
+    // Nothing is decoded here, and the capture can use the memory
+    subghz_txrx_plugins_unload(subghz->txrx);
     subghz_get_read_raw(subghz);
     FuriString* file_name = furi_string_alloc();
 
@@ -127,7 +129,7 @@ void subghz_scene_read_raw_on_enter(void* context) {
     subghz_txrx_receiver_set_filter(subghz->txrx, SubGhzProtocolFlag_RAW);
     furi_string_free(file_name);
 
-    view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdReadRAW);
+    subghz_switch_to_view(subghz, SubGhzViewIdReadRAW);
 
     // Start sending immediately with favorites
     if(subghz->fav_timeout) {

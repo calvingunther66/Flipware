@@ -176,7 +176,61 @@ if env["IS_BASE_FIRMWARE"]:
     fw_artifacts.append(fwenv["LIB_DIST_DIR"].glob("*.a"))
 
     if env.subst("$TARGET_HW") == "7":
-        fwenv.Replace(SLOT_MODULES={"lfrfid": 1})
+        # Libraries that are programmed into flash when an app needs them, each with its
+        # ModuleSlotId. See documentation/ModuleSlots.md
+        fwenv.Replace(SLOT_MODULES={"lfrfid": 1, "nfc": 2, "subghz": 3})
+        # Start and size of the slot that each one runs from, and its part of
+        # module_slot_ram. Same as in furi_hal_flash_i.h
+        slot_main = dict(
+            SLOT_ORIGIN="0x080A7000", SLOT_LENGTH="0x25000", SLOT_RAM_OFFSET="0"
+        )
+        slot_small = dict(
+            SLOT_ORIGIN="0x080CC000", SLOT_LENGTH="0xA000", SLOT_RAM_OFFSET="64"
+        )
+        fwenv.Replace(
+            SLOT_LAYOUT={"lfrfid": slot_small, "nfc": slot_main, "subghz": slot_main}
+        )
+        # Apps that need two libraries of the same slot get one of them built in
+        fwenv.Replace(
+            SLOT_EMBED_LIBS={
+                "esubghz_chat": ["subghz"],
+                "quac": ["subghz"],
+                "ulc_relay": ["subghz"],
+            }
+        )
+        # More source files for a library in a slot: their folder, then patterns. In flash
+        # the Sub-GHz plugins take no RAM.
+        fwenv.Replace(
+            SLOT_EXTRA_SOURCES={
+                "subghz": (
+                    "applications/main/subghz/plugins",
+                    ["*.c", "!*_plugin.c"],
+                )
+            }
+        )
+        if env.subst("$FIRMWARE_APP_SET").startswith("unit_tests"):
+            # Internal functions that unit_test_api_table_i.h gives to the tests
+            fwenv.Replace(
+                SLOT_TEST_SYMBOLS={
+                    "nfc": [
+                        "mf_classic_nested_dict_batch_add_nonce",
+                        "mf_classic_nested_dict_batch_free",
+                        "mf_classic_nested_dict_batch_init",
+                        "mf_classic_poller_search_dicts_for_nonce_batch",
+                        "mf_classic_poller_search_dicts_for_nonce_key",
+                        "slix_process_iso15693_3_error",
+                        "texkom_decode_intervals",
+                        "texkom_make_blank",
+                        "texkom_update_crc",
+                    ],
+                    "subghz": [
+                        "subghz_custom_btn_map_1_2_4_8",
+                        "subghz_custom_btn_map_1_2_4_8_3",
+                        "subghz_custom_btn_remap",
+                        "subghz_custom_btn_remap_ext",
+                    ],
+                }
+            )
 
     fwenv.SetDefault(FBT_FAP_DEBUG_ELF_ROOT=fwenv["BUILD_DIR"].Dir(".extapps"))
     fw_extapps = fwenv["FW_EXTAPPS"] = SConscript(
@@ -242,11 +296,27 @@ sources.extend(
 # print(fwenv.Dump())
 
 # Full firmware definition
-lfrfid_externs = None
-if env["IS_BASE_FIRMWARE"] and env.subst("$TARGET_HW") == "7":
-    lfrfid_lib = fwenv["LIB_DIST_DIR"].File("liblfrfid.a")
-    lfrfid_externs = fwenv.SlotExterns("${BUILD_DIR}/lfrfid_externs.ld", lfrfid_lib)
-    fwenv.Append(LINKFLAGS=[f"-T{lfrfid_externs[0].path}"])
+slot_libs = {}
+slot_externs = []
+if env["IS_BASE_FIRMWARE"]:
+    for slot_name in fwenv.get("SLOT_MODULES", {}):
+        slot_lib = fwenv["LIB_DIST_DIR"].File(f"lib{slot_name}.a")
+        slot_libs[slot_name] = [slot_lib]
+        slot_externs += fwenv.SlotExterns(
+            "${BUILD_DIR}/" + f"{slot_name}_externs.ld", slot_lib
+        )
+        if extra := fwenv.get("SLOT_EXTRA_SOURCES", {}).get(slot_name):
+            folder, patterns = extra
+            # Before the library, so that a symbol that both define comes from here
+            extra_lib = fwenv.StaticLibrary(
+                "${BUILD_DIR}/slots/" + f"{slot_name}_extra",
+                fwenv.GatherSources(patterns, folder),
+            )
+            slot_libs[slot_name].insert(0, extra_lib)
+            slot_externs += fwenv.SlotExterns(
+                "${BUILD_DIR}/" + f"{slot_name}_extra_externs.ld", extra_lib
+            )
+    fwenv.Append(LINKFLAGS=[f"-T{externs.path}" for externs in slot_externs])
 
 fwelf = fwenv["FW_ELF"] = fwenv.Program(
     "${FIRMWARE_BUILD_CFG}",
@@ -254,46 +324,49 @@ fwelf = fwenv["FW_ELF"] = fwenv.Program(
     LIBS=fwenv["TARGET_CFG"].linker_dependencies,
 )
 Depends(fwelf, fwenv["LINKER_SCRIPT_PATH"])
-if lfrfid_externs:
-    Depends(fwelf, lfrfid_externs)
+Depends(fwelf, slot_externs)
 
 if env["IS_BASE_FIRMWARE"]:
     extra_dist = [fwenv["DOLPHIN_EXTERNAL_OUT_DIR"], fwenv["ASSET_PACKS_OUT_DIR"]]
 
-    if env.subst("$TARGET_HW") == "7":
-        lfrfid_lib = fwenv["LIB_DIST_DIR"].File("liblfrfid.a")
-        slot_meta_c = fwenv.SlotMeta(
-            "${BUILD_DIR}/slots/lfrfid_slot_meta.c",
-            fwenv["SDK_DEFINITION"],
-            SLOT_GROUP="lfrfid",
-            SLOT_ID=1,
-        )
+    if slot_libs:
         slot_env = fwenv.Clone()
         slot_env.Replace(
             CCFLAGS=[f for f in fwenv["CCFLAGS"] if f not in lto.ALL_FLAGS],
-        )
-        slot_meta_obj = slot_env.Object(
-            "${BUILD_DIR}/slots/lfrfid_slot_meta.o", slot_meta_c
         )
         slot_wrap_flags = [
             f for f in fwenv["LINKFLAGS"] if isinstance(f, str) and "--wrap" in f
         ]
         slot_ld = fwenv.File("#/targets/f7/module_slot.ld")
+        slot_script = fwenv.File("${BUILD_SLOT_SCRIPT}")
+    for slot_name, slot_archives in slot_libs.items():
+        slot_path = "${BUILD_DIR}/slots/" + slot_name
+        slot_id = fwenv["SLOT_MODULES"][slot_name]
+        slot_meta_c = fwenv.SlotMeta(
+            f"{slot_path}_slot_meta.c",
+            fwenv["SDK_DEFINITION"],
+            SLOT_GROUP=slot_name,
+            SLOT_ID=slot_id,
+            SLOT_EXTRA_SYMBOLS=fwenv.get("SLOT_TEST_SYMBOLS", {}).get(slot_name, []),
+        )
+        slot_meta_obj = slot_env.Object(f"{slot_path}_slot_meta.o", slot_meta_c)
         slot_elf = slot_env.SlotLink(
-            "${BUILD_DIR}/slots/lfrfid.slot.elf",
-            [slot_meta_obj, lfrfid_lib, fwelf],
+            f"{slot_path}.slot.elf",
+            [slot_meta_obj, fwelf, *slot_archives],
             SLOT_LINKER_SCRIPT=slot_ld,
             SLOT_WRAP_FLAGS=slot_wrap_flags,
+            **fwenv["SLOT_LAYOUT"][slot_name],
         )
         Depends(slot_elf, slot_ld)
-        lfrfid_slot = slot_env.SlotStamp(
-            "${BUILD_DIR}/slots/lfrfid.slot",
+        Depends(slot_meta_c, slot_script)
+        slot_image = slot_env.SlotStamp(
+            f"{slot_path}.slot",
             [slot_elf, fwelf],
-            SLOT_ID=1,
-            SLOT_MAX_SIZE=36 * 1024,
+            SLOT_ID=slot_id,
         )
-        fw_artifacts.append(lfrfid_slot[0])
-        extra_dist.append((lfrfid_slot[0], "apps_data/slots/lfrfid.slot"))
+        Depends(slot_image, slot_script)
+        fw_artifacts.append(slot_image[0])
+        extra_dist.append((slot_image[0], f"apps_data/slots/{slot_name}.slot"))
 
     # Resources & manifest for SD card
     manifest = fwenv.ManifestBuilder(

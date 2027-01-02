@@ -174,6 +174,8 @@ ByteInput* subghz_get_byte_input(SubGhz* subghz);
 NumberInput* subghz_get_number_input(SubGhz* subghz);
 Popup* subghz_get_popup(SubGhz* subghz);
 void subghz_release_lazy_view(SubGhz* subghz, SubGhzViewId view_id);
+#define subghz_switch_to_view(subghz, view_id) \
+    view_dispatcher_switch_to_view((subghz)->view_dispatcher, view_id)
 
 VariableItem* variable_item_list_add(
     VariableItemList* list,
@@ -292,9 +294,7 @@ void subghz_txrx_receiver_set_filter(SubGhzTxRx* txrx, SubGhzProtocolFlag filter
 void subghz_txrx_receiver_set_ignore_filter(SubGhzTxRx* txrx, SubGhzProtocolFilter filter);
 bool subghz_txrx_radio_device_is_frequency_valid(SubGhzTxRx* txrx, uint32_t frequency);
 SubGhzTx subghz_txrx_radio_device_check_tx(SubGhzTxRx* txrx, uint32_t frequency);
-size_t subghz_txrx_plugins_get_skipped_count(SubGhzTxRx* txrx);
-size_t subghz_txrx_plugins_get_loaded_count(SubGhzTxRx* txrx);
-size_t subghz_txrx_plugins_get_bundle_count(SubGhzTxRx* txrx);
+void subghz_txrx_plugins_get_summary(SubGhzTxRx* txrx, char* text, size_t size);
 SubGhzProtocolDecoderBase* subghz_txrx_get_decoder(SubGhzTxRx* txrx);
 FlipperFormat* subghz_txrx_get_fff_data(SubGhzTxRx* txrx);
 void subghz_txrx_stop(SubGhzTxRx* txrx);

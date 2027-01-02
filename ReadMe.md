@@ -34,14 +34,22 @@ say which device this firmware runs on.
   and the stock module for 1,843,200. This is no speed-up for per-byte work such
   as CRC or hashing; it pays off for jobs with a small payload and a lot of
   compute.
+- **More pins on the Video Game Module.** With the same VGM firmware, the 11
+  pins on the module's breakout work from the Flipper: digital, analog and edge
+  events, PWM, I2C, SPI and a UART. Use them from the `vgm` command, from
+  JavaScript, or under GPIO > Video Game Module.
+- **Type through the Video Game Module.** Bad KB and a remote app can use the
+  module's own USB-C port, so the Flipper's USB stays free for the CLI or
+  qFlipper. The remotes also have an air mouse that uses the module's motion
+  sensor.
 
 **About the preview label.** The desktop and the display stream run on
 Flipware's own VGM firmware, [video-game-module](https://github.com/calvingunther66/video-game-module)
-(branch `feature/idea-list`). You can view and interact with the USB display
+(branch `flipware`). You can view and interact with the USB display
 stream in Chromium browsers using the
-[Flipware VGM USB Viewer](https://flipware-fw.dev/vgm/). The VGM firmware is
-not merged into the project's default branch yet, so both features stay in
-preview until Stage 3 of the
+[Flipware VGM USB Viewer](https://flipware-fw.dev/vgm/), or in a window of its
+own with `python3 scripts/vgm_display.py`. The VGM firmware has no
+release yet, so both features stay in preview until Stage 3 of the
 [roadmap](ROADMAP.md#stage-3-the-video-game-module-platform) ships them in a
 released build. The Flipper-side code for coprocessor offload is in this
 repository; the RP2040 side is part of the same VGM firmware work.

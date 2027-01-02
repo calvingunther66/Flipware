@@ -16,6 +16,12 @@ typedef enum {
     iButtonCustomEventWorkerWriteCannotWrite,
     iButtonCustomEventWorkerWriteStartTarget,
     iButtonCustomEventWorkerWriteNoEnabledTarget,
+    iButtonCustomEventWorkerEraseWaiting,
+    iButtonCustomEventWorkerEraseDetecting,
+    iButtonCustomEventWorkerEraseErasing,
+    iButtonCustomEventWorkerEraseSuccess,
+    iButtonCustomEventWorkerEraseAlreadyWritable,
+    iButtonCustomEventWorkerEraseFailure,
 
     iButtonCustomEventRpcLoadFile,
     iButtonCustomEventRpcExit,

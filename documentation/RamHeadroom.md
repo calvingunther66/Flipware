@@ -47,7 +47,52 @@ Measured in FlipperEmu (`f7`, target `C`, total heap `189,720 B`), comparing pre
 - **Rebased image (`dbf583963` + #49):** `766,732 B` (`113,908 B` / `111.24 KiB` free flash below radio stack, 27 free 4 KiB pages)
 - **`.data` / `.bss`:** `864 B` (`+0 B`) / `4,992 B` (`+0 B`)
 
+## Later: decoders by band, receive-only bundles, short calls
+
+After the protocols moved to SD card bundles, Read had room for few of them, so most everyday
+remotes were not decoded. Bundles are now loaded in the order of the band in use, without their
+encoders, and the app is built with `-mno-long-calls` (see `documentation/SubGhzPlugins.md`).
+Measured with `scripts/ram_headroom_check.py`, total heap `189,304 B`:
+
+| Scenario | Free (B) | Max Block (B) |
+|---|---:|---:|
+| Idle (BT off) | 140,496 | 139,976 |
+| Sub-GHz menu | 55,104 | 49,472 |
+| Sub-GHz Read (no RPC) | 15,432 | 15,376 |
+| Sub-GHz Read + BLE RPC stream | 15,248 | 15,248 |
+| Sub-GHz Read + RPC after 56 RX (incl. KeeLoq) | 3,320 | 3,024 |
+| NFC menu | 79,480 | 76,080 |
+| NFC Read | 71,136 | 68,008 |
+| Bad KB | 108,752 | 105,088 |
+| External SD `.fap` (`gpio.fap`) | 122,776 | 119,272 |
+
+The Sub-GHz menu gained the most because bundles are not loaded until receiving starts. The free
+heap in Read is what the loader leaves on purpose: it adds bundles until the reserve is reached.
+
+## Later: every decoder in the module slot
+
+With the decoders in flash (`documentation/ModuleSlots.md`) Read has all of them at once and more
+memory than before. The receive-only bundles and the order by band are gone. Same script, total
+heap `189,200 B`:
+
+| Scenario | Free (B) | Max Block (B) |
+|---|---:|---:|
+| Idle (BT off) | 140,112 | 139,648 |
+| Sub-GHz menu | 54,888 | 49,448 |
+| Sub-GHz Read (no RPC) | 31,024 | 31,024 |
+| Sub-GHz Read + BLE RPC stream | 19,584 | 19,584 |
+| Sub-GHz Read + RPC after 56 RX (incl. KeeLoq) | 3,336 | 3,296 |
+| NFC menu | 79,112 | 75,712 |
+| NFC Read | 70,768 | 67,640 |
+| Bad KB | 108,352 | 104,688 |
+| External SD `.fap` (`gpio.fap`) | 117,336 | 113,832 |
+
+The numbers include what the `free` command itself uses while it runs. With the history full and the
+screen stream on, received signals still open and close.
+
 ## Reproducing
+
+CI runs the first command on every pull request (the `ram` emulator check).
 
 ```bash
 python3 scripts/ram_headroom_check.py dist/f7-C/flipper-z-f7-update-*.tgz --timeout 180

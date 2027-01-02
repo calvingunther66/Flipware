@@ -29,12 +29,6 @@ extern "C" {
 /* Sub-second granularity time(). */
 double cs_time(void);
 
-/*
- * Similar to (non-standard) timegm, converts broken-down time into the number
- * of seconds since Unix Epoch.
- */
-double cs_timegm(const struct tm* tm);
-
 #ifdef __cplusplus
 }
 #endif /* __cplusplus */

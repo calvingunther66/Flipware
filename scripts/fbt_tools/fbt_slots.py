@@ -5,6 +5,7 @@ from SCons.Builder import Builder
 def generate(env):
     env.SetDefault(
         BUILD_SLOT_SCRIPT="${FBT_SCRIPT_DIR}/build_slot.py",
+        SLOT_EXTRA_SYMBOLS=[],
     )
 
     if not env["VERBOSE"]:
@@ -50,6 +51,7 @@ def generate(env):
                             "${SLOT_GROUP}",
                             "--slot-id",
                             "${SLOT_ID}",
+                            "--extra=${','.join(SLOT_EXTRA_SYMBOLS)}",
                             "--out",
                             "${TARGET}",
                         ]
@@ -76,12 +78,15 @@ def generate(env):
                             "-Wl,-Map=${TARGET}.map",
                             "-T",
                             "${SLOT_LINKER_SCRIPT}",
-                            "-Wl,--just-symbols=${SOURCES[2]}",
+                            "-Wl,--just-symbols=${SOURCES[1]}",
+                            "-Wl,--defsym=__slot_origin__=${SLOT_ORIGIN}",
+                            "-Wl,--defsym=__slot_length__=${SLOT_LENGTH}",
+                            "-Wl,--defsym=__slot_ram_offset__=${SLOT_RAM_OFFSET}",
                             "${SLOT_WRAP_FLAGS}",
                             "-o",
                             "${TARGET}",
                             "${SOURCES[0]}",
-                            "${SOURCES[1]}",
+                            "${SOURCES[2:]}",
                         ]
                     ],
                     "${SLOTLINKCOMSTR}",
@@ -108,8 +113,8 @@ def generate(env):
                             "${SOURCES[1]}",
                             "--slot-id",
                             "${SLOT_ID}",
-                            "--max-size",
-                            "${SLOT_MAX_SIZE}",
+                            "--slot-elf",
+                            "${SOURCES[0]}",
                             "--out",
                             "${TARGET}",
                         ],

@@ -58,6 +58,8 @@ struct SubGhz {
 
     SceneManager* scene_manager;
     ViewDispatcher* view_dispatcher;
+    SubGhzViewId current_view;
+    uint32_t views_to_release;
 
     Submenu* submenu;
     Popup* popup;
@@ -99,6 +101,10 @@ struct SubGhz {
     SubGhzThresholdRssi* threshold_rssi;
     SubGhzRxKeyState rx_key_state;
     SubGhzHistory* history;
+    // Between the app and the radio worker, which adds what it receives to the history and,
+    // while it is shown, to subghz_receiver's list
+    FuriMutex* history_mutex;
+    bool receiver_list_shown;
     SubGhzGPS* gps;
     SubGhzRepeaterState repeater;
     bool repeater_bin_raw_was_off;
@@ -120,7 +126,6 @@ bool subghz_tx_start(SubGhz* subghz, FlipperFormat* flipper_format);
 void subghz_dialog_message_freq_error(SubGhz* subghz, SubGhzTx can_tx);
 
 bool subghz_key_load(SubGhz* subghz, const char* file_path, bool show_dialog);
-bool subghz_get_next_name_file(SubGhz* subghz, uint8_t max_len);
 bool subghz_save_protocol_to_file(
     SubGhz* subghz,
     FlipperFormat* flipper_format,
@@ -154,7 +159,10 @@ SubGhzViewTransmitter* subghz_get_transmitter(SubGhz* subghz);
 SubGhzFrequencyAnalyzer* subghz_get_frequency_analyzer(SubGhz* subghz);
 SubGhzReadRAW* subghz_get_read_raw(SubGhz* subghz);
 #endif
+/** Free a view made by its getter, now or, if it is on screen, once another one is shown */
 void subghz_release_lazy_view(SubGhz* subghz, SubGhzViewId view_id);
+/** Show a view. Scenes use this and not the view dispatcher, see subghz_release_lazy_view() */
+void subghz_switch_to_view(SubGhz* subghz, SubGhzViewId view_id);
 
 extern const NotificationSequence subghz_sequence_rx;
 extern const NotificationSequence subghz_sequence_rx_locked;

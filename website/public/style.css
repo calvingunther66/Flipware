@@ -1165,10 +1165,11 @@ input[type="file"]:focus-visible {
   line-height: 1.5;
   text-decoration: none;
 }
-.btn-inline:hover:not(:disabled) {
+.btn-inline:hover:not(:disabled):not([aria-disabled="true"]) {
   background: var(--bg);
 }
-.btn-inline:disabled {
+.btn-inline:disabled,
+.btn-inline[aria-disabled="true"] {
   opacity: 0.45;
   cursor: not-allowed;
 }
@@ -1353,7 +1354,7 @@ input[type="file"]:focus-visible {
   background: var(--surface);
 }
 
-.btn.btn-danger:hover:not(:disabled) {
+.btn.btn-danger:hover:not(:disabled):not([aria-disabled="true"]) {
   border-color: var(--danger);
   background: var(--danger-hover-bg);
 }
@@ -3449,6 +3450,11 @@ dialog.modal.dfu-repair-modal {
   background: var(--ink);
   border-color: var(--ink);
 }
+.pack-badge-queued {
+  color: var(--muted);
+  background: var(--bg);
+  border-color: var(--control-border);
+}
 
 .pack-preview {
   border: 2px solid var(--ink);
@@ -4348,6 +4354,22 @@ table.keys td:first-child {
   color: var(--muted);
 }
 
+.app-badge-queued {
+  border: 1px solid var(--control-border);
+  background: var(--bg);
+  color: var(--muted);
+}
+
+.app-badge-unlisted {
+  border: 1px dashed var(--control-border);
+  background: var(--bg);
+  color: var(--muted);
+}
+
+.catalog-action-hint {
+  font: 12px / 1.4 var(--mono);
+  color: var(--muted);
+}
 .app-meta {
   display: block;
   margin-top: 6px;

@@ -765,19 +765,9 @@ SubGhzTx subghz_txrx_radio_device_check_tx(SubGhzTxRx* txrx, uint32_t value) {
     return SubGhzTxAllowed;
 }
 
-size_t subghz_txrx_plugins_get_skipped_count(SubGhzTxRx* txrx) {
+void subghz_txrx_plugins_get_summary(SubGhzTxRx* txrx, char* text, size_t size) {
     (void)txrx;
-    return 0;
-}
-
-size_t subghz_txrx_plugins_get_loaded_count(SubGhzTxRx* txrx) {
-    (void)txrx;
-    return 14;
-}
-
-size_t subghz_txrx_plugins_get_bundle_count(SubGhzTxRx* txrx) {
-    (void)txrx;
-    return 14;
+    snprintf(text, size, "14 on");
 }
 
 SubGhzProtocolDecoderBase* subghz_txrx_get_decoder(SubGhzTxRx* txrx) {

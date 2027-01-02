@@ -479,10 +479,6 @@ void infrared_text_store_set(InfraredApp* infrared, uint32_t bank, const char* f
     va_end(args);
 }
 
-void infrared_text_store_clear(InfraredApp* infrared, uint32_t bank) {
-    memset(infrared->text_store[bank], 0, INFRARED_TEXT_STORE_SIZE + 1);
-}
-
 void infrared_play_notification_message(
     const InfraredApp* infrared,
     InfraredNotificationMessage message) {
@@ -642,6 +638,7 @@ int32_t infrared_app(void* p) {
 
     view_dispatcher_run(infrared->view_dispatcher);
 
+    scene_manager_stop(infrared->scene_manager);
     infrared_set_tx_pin(infrared, FuriHalInfraredTxPinInternal);
     infrared_enable_otg(infrared, false);
     infrared_free(infrared);

@@ -12,7 +12,8 @@
 // TODO FL-3926: Auth1 static encrypted exists (rare)
 // TODO FL-3926: Use keys found by NFC plugins, cached keys
 
-#define MF_CLASSIC_MAX_BUFF_SIZE (64)
+#define MF_CLASSIC_MAX_BUFF_SIZE                (64)
+#define MF_CLASSIC_POLLER_MAX_ACTIVATION_ERRORS (3U)
 
 // Ordered by frequency, labeled chronologically
 const MfClassicBackdoorKeyPair mf_classic_backdoor_keys[] = {
@@ -39,6 +40,7 @@ MfClassicPoller* mf_classic_poller_alloc(Iso14443_3aPoller* iso14443_3a_poller) 
     instance->rx_encrypted_buffer = bit_buffer_alloc(MF_CLASSIC_MAX_BUFF_SIZE);
     instance->current_type_check = MfClassicType4k;
     instance->card_state = MfClassicCardStateLost;
+    instance->activation_errors = 0;
 
     instance->mfc_event.data = &instance->mfc_event_data;
 
@@ -532,7 +534,10 @@ NfcCommand mf_classic_poller_handler_request_read_sector_blocks(MfClassicPoller*
                 sec_read_ctx->key_type,
                 NULL,
                 false);
-            if(error != MfClassicErrorNone) break;
+            if(error != MfClassicErrorNone) {
+                instance->state = MfClassicPollerStateRequestReadSector;
+                return command;
+            }
 
             sec_read_ctx->auth_passed = true;
             if(!mf_classic_is_key_found(
@@ -561,7 +566,9 @@ NfcCommand mf_classic_poller_handler_request_read_sector_blocks(MfClassicPoller*
     uint8_t sec_tr_num = mf_classic_get_sector_trailer_num_by_sector(sec_read_ctx->current_sector);
     sec_read_ctx->current_block++;
     if(sec_read_ctx->current_block > sec_tr_num) {
-        mf_classic_poller_halt(instance);
+        if(sec_read_ctx->auth_passed) {
+            mf_classic_poller_halt(instance);
+        }
         instance->state = MfClassicPollerStateRequestReadSector;
     }
 
@@ -2436,6 +2443,7 @@ NfcCommand mf_classic_poller_run(NfcGenericEvent event, void* context) {
     NfcCommand command = NfcCommandContinue;
 
     if(iso14443_3a_event->type == Iso14443_3aPollerEventTypeReady) {
+        instance->activation_errors = 0;
         if(instance->card_state == MfClassicCardStateLost) {
             instance->card_state = MfClassicCardStateDetected;
             instance->mfc_event.type = MfClassicPollerEventTypeCardDetected;
@@ -2443,10 +2451,19 @@ NfcCommand mf_classic_poller_run(NfcGenericEvent event, void* context) {
         }
         command = mf_classic_poller_dict_attack_handler[instance->state](instance);
     } else if(iso14443_3a_event->type == Iso14443_3aPollerEventTypeError) {
-        if(instance->card_state == MfClassicCardStateDetected) {
+        if(instance->activation_errors < MF_CLASSIC_POLLER_MAX_ACTIVATION_ERRORS) {
+            instance->activation_errors++;
+        }
+        command = NfcCommandReset;
+        if(instance->activation_errors >= MF_CLASSIC_POLLER_MAX_ACTIVATION_ERRORS &&
+           instance->card_state == MfClassicCardStateDetected) {
             instance->card_state = MfClassicCardStateLost;
             instance->mfc_event.type = MfClassicPollerEventTypeCardLost;
-            command = instance->callback(instance->general_event, instance->context);
+            NfcCommand callback_command =
+                instance->callback(instance->general_event, instance->context);
+            if(callback_command == NfcCommandStop) {
+                command = NfcCommandStop;
+            }
         }
     }
 

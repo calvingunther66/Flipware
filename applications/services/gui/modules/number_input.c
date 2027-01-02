@@ -378,6 +378,34 @@ static bool number_input_view_input_callback(InputEvent* event, void* context) {
     return consumed;
 }
 
+static bool number_input_view_ascii_callback(AsciiEvent* event, void* context) {
+    furi_assert(context);
+    NumberInput* number_input = context;
+
+    bool consumed = false;
+
+    with_view_model(
+        number_input->view,
+        NumberInputModel * model,
+        {
+            for(size_t row = 0; row < keyboard_row_count && !consumed; row++) {
+                const NumberInputKey* keys = number_input_get_row(row);
+                for(size_t column = 0; column < number_input_get_row_size(row); column++) {
+                    if(event->value != keys[column].text) continue;
+                    if(keys[column].text == sign_symbol && !number_input_use_sign(model)) break;
+                    model->selected_row = row;
+                    model->selected_column = column;
+                    number_input_handle_ok(model);
+                    consumed = true;
+                    break;
+                }
+            }
+        },
+        consumed);
+
+    return consumed;
+}
+
 NumberInput* number_input_alloc(void) {
     NumberInput* number_input = malloc(sizeof(NumberInput));
     number_input->view = view_alloc();
@@ -385,6 +413,7 @@ NumberInput* number_input_alloc(void) {
     view_allocate_model(number_input->view, ViewModelTypeLocking, sizeof(NumberInputModel));
     view_set_draw_callback(number_input->view, number_input_view_draw_callback);
     view_set_input_callback(number_input->view, number_input_view_input_callback);
+    view_set_ascii_callback(number_input->view, number_input_view_ascii_callback);
 
     with_view_model(
         number_input->view,

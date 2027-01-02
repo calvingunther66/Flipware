@@ -176,7 +176,7 @@ void subghz_scene_compare_on_enter(void* context) {
     furi_string_free(path_b);
 
     if(picked) {
-        view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdCompare);
+        subghz_switch_to_view(subghz, SubGhzViewIdCompare);
     } else {
         scene_manager_previous_scene(subghz->scene_manager);
     }

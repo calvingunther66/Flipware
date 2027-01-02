@@ -32,7 +32,9 @@ def parse_table():
         names[match.group(1)] = re.findall(r'"([^"]*)"', match.group(2))
     rows = []
     for match in re.finditer(
-        r'\{\s*"(\w+)",\s*"([\w.]+)",\s*(SubGhzProtocolFlag_(?:AM|FM)(?:\s*\|\s*SubGhzProtocolFlag_(?:AM|FM))*),\s*(\w+)_names,',
+        r'\{\s*"(\w+)",\s*"([\w.]+)",\s*'
+        r"(SubGhzProtocolFlag_(?:AM|FM)(?:\s*\|\s*SubGhzProtocolFlag_(?:AM|FM))*),\s*"
+        r"(\w+)_names,",
         text,
     ):
         mods = re.findall(r"SubGhzProtocolFlag_(AM|FM)", match.group(3))

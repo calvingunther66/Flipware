@@ -88,7 +88,8 @@ static void mock_reset_all(void) {
 
 static const SubGhzProtocol proto_raw = {.name = "RAW", .type = SubGhzProtocolTypeRAW};
 static const SubGhzProtocol proto_keeloq = {.name = "KeeLoq", .type = SubGhzProtocolTypeDynamic};
-static const SubGhzProtocol* const builtin_items[] = {&proto_raw, &proto_keeloq};
+/* A test puts a protocol that is built in on top into the last one */
+static const SubGhzProtocol* builtin_items[] = {&proto_raw, &proto_keeloq, &proto_keeloq};
 const SubGhzProtocolRegistry subghz_protocol_registry = {
     .items = builtin_items,
     .size = COUNT_OF(builtin_items),
@@ -462,6 +463,10 @@ bool subghz_keystore_load(SubGhzKeystore* instance, const char* filename) {
     UNUSED(filename);
     return true;
 }
+SubGhzKeyArray_t* subghz_keystore_get_data(SubGhzKeystore* instance) {
+    UNUSED(instance);
+    return NULL;
+}
 void subghz_keystore_reset_kl(SubGhzKeystore* instance) {
     UNUSED(instance);
 }
@@ -767,8 +772,8 @@ static void test_fm_startup_avoids_am_preload_and_allocs_receiver_once(void) {
     mock_reset_counters();
 
     /* Simulate subghz_alloc(false) after loading custom presets + last_settings with FM476. */
-    subghz_txrx_set_plugins_follow_preset(txrx, true);
     subghz_txrx_set_preset_internal(txrx, 433920000, 1 /* FM476 */, 0);
+    subghz_txrx_plugins_load(txrx);
 
     /* Only the 4 FM bundles loaded, 0 AM-only bundles, 1 RECORD_STORAGE open, 1 receiver alloc. */
     assert(mock.plugin_load_count == 4);
@@ -788,6 +793,8 @@ static void test_fm_startup_avoids_am_preload_and_allocs_receiver_once(void) {
     /* Switching to AM afterwards opens RECORD_STORAGE once for the entire 10-bundle AM batch. */
     mock_reset_counters();
     subghz_txrx_set_preset_internal(txrx, 433920000, 0 /* AM650 */, 0);
+    assert(mock.plugin_load_count == 0); /* a preset alone loads nothing, receiving does */
+    subghz_txrx_plugins_load(txrx);
     assert(mock.plugin_unload_count == 3); /* ansonic, pager, bisecur unloaded; ht12x kept */
     assert(mock.plugin_load_count == 10); /* 10 AM-only bundles loaded */
     assert(mock.storage_open_count == 1);
@@ -830,9 +837,162 @@ static void test_tx_only_builtin_and_plugin_on_demand(void) {
 
     assert(subghz_txrx_load_decoder_by_name_protocol(txrx, "Princeton"));
     assert(mock.plugin_load_count == 1);
-    assert(strstr(mock.loaded_paths[0], "subghz_plugin_remotes2.fal") != NULL);
+    assert(strstr(mock.loaded_paths[0], "subghz_plugin_remotes1.fal") != NULL);
     assert(mock.receiver_alloc_count == 1);
     subghz_txrx_free(txrx);
+}
+
+static size_t find_bundle_index(const char* id);
+
+/* Receiving loads the bundles of the modulation, and a captured signal of a bundle that did not
+ * fit makes the others give way. */
+static void test_receiving_and_opening_a_signal(void) {
+    mock_reset_all();
+    SubGhzTxRx* txrx = subghz_txrx_alloc();
+    subghz_txrx_set_preset_internal(txrx, 433920000, 0 /* AM650 */, 0);
+    subghz_txrx_plugins_load(txrx);
+    assert(mock.plugin_load_count == 11);
+
+    /* Showing a captured signal needs nothing more, a protocol of a loaded bundle is there. */
+    mock_reset_counters();
+    assert(subghz_txrx_load_decoder_by_name_protocol(txrx, "CAME"));
+    assert(mock.plugin_load_count == 0);
+
+    /* The frequency makes no difference, so it has nothing to load and keeps the receiver. */
+    subghz_txrx_set_preset_internal(txrx, 315000000, 0 /* AM650 */, 0);
+    subghz_txrx_plugins_load(txrx);
+    assert(mock.plugin_load_count == 0);
+    assert(mock.receiver_free_count == 0);
+
+    /* Unloading gives everything back, and receiving is what loads it again. */
+    subghz_txrx_plugins_unload(txrx);
+    assert(subghz_txrx_plugins_get_loaded_count(txrx) == 0);
+    assert(mock.plugin_unload_count == 11);
+    subghz_txrx_rx_start(txrx);
+    subghz_txrx_stop(txrx);
+    assert(subghz_txrx_plugins_get_loaded_count(txrx) == 0); /* Read RAW decodes nothing */
+    subghz_txrx_free(txrx);
+
+    /* Memory for two bundles. */
+    mock_reset_all();
+    mock.free_heap = 48 * 1024;
+    mock.max_free_block = 48 * 1024;
+    mock.heap_cost_per_load = 8 * 1024;
+    txrx = subghz_txrx_alloc();
+    size_t idx_r1 = find_bundle_index("remotes1");
+    size_t idx_r2 = find_bundle_index("remotes2");
+    size_t idx_r3 = find_bundle_index("remotes3");
+    subghz_txrx_set_preset_internal(txrx, 433920000, 0 /* AM650 */, 0);
+    subghz_txrx_plugins_load(txrx);
+    assert(subghz_txrx_plugins_get_bundle_status(txrx, idx_r1) == SubGhzPluginStatusLoaded);
+    assert(subghz_txrx_plugins_get_bundle_status(txrx, idx_r2) == SubGhzPluginStatusLoaded);
+    assert(subghz_txrx_plugins_get_bundle_status(txrx, idx_r3) == SubGhzPluginStatusLowHeap);
+
+    /* A file of a bundle that is not loaded: the others make room for it until the next
+     * time receiving is set up. */
+    mock_reset_counters();
+    mock.free_heap = 16 * 1024;
+    mock.max_free_block = 16 * 1024;
+    assert(subghz_txrx_load_decoder_by_name_protocol(txrx, "MegaCode"));
+    assert(subghz_txrx_plugins_get_bundle_status(txrx, idx_r3) == SubGhzPluginStatusLoaded);
+    assert(strstr(mock.loaded_paths[mock.plugin_load_count - 1], "remotes3.fal"));
+    assert(subghz_txrx_plugins_get_loaded_count(txrx) == 1);
+    /* It is wanted for receiving too, so it stays, and the others come back */
+    mock.free_heap = 48 * 1024;
+    mock.max_free_block = 48 * 1024;
+    subghz_txrx_plugins_load(txrx);
+    assert(subghz_txrx_plugins_get_bundle_status(txrx, idx_r1) == SubGhzPluginStatusLoaded);
+    assert(subghz_txrx_plugins_get_bundle_status(txrx, idx_r2) == SubGhzPluginStatusLoaded);
+    assert(subghz_txrx_plugins_get_bundle_status(txrx, idx_r3) == SubGhzPluginStatusLoaded);
+    subghz_txrx_free(txrx);
+}
+
+/* Protocols that the firmware has itself are not loaded a second time. */
+static void test_built_in_bundles_are_not_loaded(void) {
+    mock_reset_all();
+    static const SubGhzProtocol princeton = {
+        .name = "Princeton", .type = SubGhzProtocolTypeStatic};
+    builtin_items[2] = &princeton;
+
+    SubGhzTxRx* txrx = subghz_txrx_alloc();
+    subghz_txrx_set_preset_internal(txrx, 433920000, 0 /* AM650 */, 0);
+    subghz_txrx_plugins_load(txrx);
+    assert(mock.plugin_load_count == 10);
+    for(size_t i = 0; i < mock.plugin_load_count; i++) {
+        assert(!strstr(mock.loaded_paths[i], "remotes1"));
+    }
+    assert(subghz_txrx_plugins_get_bundle_status(txrx, 0) == SubGhzPluginStatusLoaded);
+    mock_reset_counters();
+    assert(subghz_txrx_load_decoder_by_name_protocol(txrx, "Princeton"));
+    assert(mock.plugin_load_count == 0);
+    subghz_txrx_free(txrx);
+
+    mock_reset_all();
+    mock.dir_entries[0] = "subghz_plugin_remotes1.fal";
+    mock.dir_entries[1] = "subghz_plugin_ws1.fal";
+    mock.dir_entry_count = 2;
+    SubGhzEnvironment* env = subghz_environment_alloc();
+    assert(subghz_environment_load_plugins(env));
+    assert(mock.plugin_load_count == 0);
+    assert(subghz_environment_get_protocol_registry(env) == &subghz_protocol_registry);
+    subghz_environment_free(env);
+
+    builtin_items[2] = &proto_keeloq;
+}
+
+static bool registry_has(SubGhzPlugins* plugins, const char* name) {
+    return subghz_protocol_registry_get_by_name(subghz_plugins_get_registry(plugins), name) !=
+           NULL;
+}
+
+/* They still follow the modulation and the Protocol Plugins switches, without the SD card or
+ * a limit on memory. */
+static void test_built_in_bundles_follow_the_settings(void) {
+    mock_reset_all();
+    mock.free_heap = 4 * 1024;
+    mock.max_free_block = 4 * 1024;
+    static const SubGhzProtocol princeton = {
+        .name = "Princeton", .type = SubGhzProtocolTypeStatic};
+    static const SubGhzProtocol pocsag = {.name = "POCSAG", .type = SubGhzProtocolTypeStatic};
+    static const SubGhzProtocol* items[] = {&pocsag, &princeton, &proto_raw};
+    static const SubGhzProtocolRegistry base = {.items = items, .size = COUNT_OF(items)};
+    SubGhzPlugins* plugins = subghz_plugins_alloc(&base);
+    size_t remotes1 = SIZE_MAX;
+    size_t pager = SIZE_MAX;
+    for(size_t i = 0; i < subghz_plugins_bundle_count(); i++) {
+        if(strcmp(subghz_plugins_get_bundle_id(i), "remotes1") == 0) remotes1 = i;
+        if(strcmp(subghz_plugins_get_bundle_id(i), "pager") == 0) pager = i;
+    }
+    assert(remotes1 != SIZE_MAX && pager != SIZE_MAX);
+
+    assert(registry_has(plugins, "RAW"));
+    assert(!registry_has(plugins, "Princeton") && !registry_has(plugins, "POCSAG"));
+
+    assert(subghz_plugins_select(plugins, SubGhzPluginsModulationAM));
+    assert(registry_has(plugins, "RAW"));
+    assert(registry_has(plugins, "Princeton") && !registry_has(plugins, "POCSAG"));
+    assert(subghz_plugins_get_bundle_status(plugins, remotes1) == SubGhzPluginStatusLoaded);
+    assert(subghz_plugins_get_bundle_status(plugins, pager) == SubGhzPluginStatusIdle);
+    assert(!subghz_plugins_protocol_needs_load(plugins, "Princeton"));
+    assert(!subghz_plugins_select(plugins, SubGhzPluginsModulationAM));
+
+    assert(subghz_plugins_select(plugins, SubGhzPluginsModulationFM));
+    assert(!registry_has(plugins, "Princeton") && registry_has(plugins, "POCSAG"));
+
+    /* Switched off, but a file still opens */
+    subghz_plugins_set_bundle_disabled(plugins, remotes1, true);
+    subghz_plugins_apply_disabled_changes(plugins, UINT32_C(1) << remotes1);
+    subghz_plugins_select(plugins, SubGhzPluginsModulationAM);
+    assert(!registry_has(plugins, "Princeton"));
+    assert(subghz_plugins_get_bundle_status(plugins, remotes1) == SubGhzPluginStatusDisabled);
+    assert(subghz_plugins_ensure_protocol(plugins, "Princeton"));
+    assert(registry_has(plugins, "Princeton"));
+    subghz_plugins_unpin(plugins);
+    subghz_plugins_select(plugins, SubGhzPluginsModulationAM);
+    assert(!registry_has(plugins, "Princeton"));
+
+    assert(mock.plugin_load_count == 0);
+    subghz_plugins_free(plugins);
 }
 
 static void test_environment_load_plugins_populated_skips_fap_preload(void) {
@@ -840,8 +1000,10 @@ static void test_environment_load_plugins_populated_skips_fap_preload(void) {
     mock.dir_exists = true;
     mock.dir_entries[0] = "subghz_plugin_ws1.fal";
     mock.dir_entries[1] = "readme.txt";
-    mock.dir_entries[2] = "subghz_plugin_remotes2.fal";
-    mock.dir_entry_count = 3;
+    mock.dir_entries[2] = "subghz_plugin_remotes1.fal";
+    mock.dir_entries[3] = "subghz_plugin_remotes1_rx.fal"; /* the app's receive-only build */
+    mock.dir_entries[4] = "subghz_scenes.fal"; /* not a protocol bundle */
+    mock.dir_entry_count = 5;
 
     SubGhzEnvironment* env = subghz_environment_alloc();
     assert(subghz_environment_load_plugins(env));
@@ -849,8 +1011,8 @@ static void test_environment_load_plugins_populated_skips_fap_preload(void) {
     /* Populated directory must skip flipper_application_preload() on subghz.fap. */
     assert(mock.fap_preload_count == 0);
     assert(mock.plugin_load_count == 2);
-    /* Lexicographical order preserved: remotes2 before ws1. */
-    assert(strstr(mock.loaded_paths[0], "subghz_plugin_remotes2.fal") != NULL);
+    /* Lexicographical order preserved: remotes1 before ws1. */
+    assert(strstr(mock.loaded_paths[0], "subghz_plugin_remotes1.fal") != NULL);
     assert(strstr(mock.loaded_paths[1], "subghz_plugin_ws1.fal") != NULL);
     assert(mock.storage_open_count == 1);
     assert(mock.storage_close_count == 1);
@@ -922,8 +1084,8 @@ static void test_plugin_skip_reasons_and_disabled_persistence(void) {
     mock.missing_file_substr = "subghz_plugin_tpms.fal";
 
     SubGhzTxRx* txrx = subghz_txrx_alloc();
-    subghz_txrx_set_plugins_follow_preset(txrx, true);
     subghz_txrx_set_preset_internal(txrx, 433920000, 0 /* AM650 */, 0);
+    subghz_txrx_plugins_load(txrx);
 
     size_t idx_tpms = find_bundle_index("tpms");
     size_t idx_ws1 = find_bundle_index("ws1");
@@ -954,8 +1116,8 @@ static void test_plugin_skip_reasons_and_disabled_persistence(void) {
     subghz_txrx_free(txrx);
     mock.missing_file_substr = NULL;
     txrx = subghz_txrx_alloc();
-    subghz_txrx_set_plugins_follow_preset(txrx, true);
     subghz_txrx_set_preset_internal(txrx, 433920000, 0 /* AM650 */, 0);
+    subghz_txrx_plugins_load(txrx);
 
     assert(subghz_txrx_plugins_is_bundle_disabled(txrx, idx_ws1));
     assert(subghz_txrx_plugins_get_bundle_status(txrx, idx_ws1) == SubGhzPluginStatusDisabled);
@@ -980,20 +1142,20 @@ static void test_plugin_low_heap_recovery_and_busy_rx_deferral(void) {
     mock.heap_cost_per_load = 8 * 1024;
 
     SubGhzTxRx* txrx = subghz_txrx_alloc();
-    subghz_txrx_set_plugins_follow_preset(txrx, true);
     subghz_txrx_set_preset_internal(txrx, 433920000, 0 /* AM650 */, 0);
+    subghz_txrx_plugins_load(txrx);
 
     size_t idx_r1 = find_bundle_index("remotes1");
-    size_t idx_r3 = find_bundle_index("remotes3");
+    size_t idx_next = find_bundle_index("remotes3"); /* the next one */
     assert(subghz_txrx_plugins_get_loaded_count(txrx) == 2);
     assert(subghz_txrx_plugins_get_skipped_count(txrx) == 9);
     assert(subghz_txrx_plugins_get_bundle_status(txrx, idx_r1) == SubGhzPluginStatusLoaded);
-    assert(subghz_txrx_plugins_get_bundle_status(txrx, idx_r3) == SubGhzPluginStatusLowHeap);
+    assert(subghz_txrx_plugins_get_bundle_status(txrx, idx_next) == SubGhzPluginStatusLowHeap);
 
-    /* Disabling remotes1 frees 8 KiB so remotes3 can load immediately. */
+    /* Disabling remotes1 frees 8 KiB so the next bundle can load immediately. */
     assert(subghz_txrx_plugins_set_bundle_disabled(txrx, idx_r1, true));
     assert(subghz_txrx_plugins_get_bundle_status(txrx, idx_r1) == SubGhzPluginStatusDisabled);
-    assert(subghz_txrx_plugins_get_bundle_status(txrx, idx_r3) == SubGhzPluginStatusLoaded);
+    assert(subghz_txrx_plugins_get_bundle_status(txrx, idx_next) == SubGhzPluginStatusLoaded);
     assert(subghz_txrx_plugins_get_skipped_count(txrx) == 8);
 
     /* While RX is active, reload is deferred safely until next subghz_txrx_rx_start(). */
@@ -1019,8 +1181,8 @@ static void test_plugin_low_heap_recovery_and_busy_rx_deferral(void) {
 static void test_deferred_toggle_commit_batches_sd_writes_and_reloads(void) {
     mock_reset_all();
     SubGhzTxRx* txrx = subghz_txrx_alloc();
-    subghz_txrx_set_plugins_follow_preset(txrx, true);
     subghz_txrx_set_preset_internal(txrx, 433920000, 0 /* AM650 */, 0);
+    subghz_txrx_plugins_load(txrx);
 
     size_t idx_ws1 = find_bundle_index("ws1");
     size_t idx_ws2 = find_bundle_index("ws2");
@@ -1109,8 +1271,8 @@ static void test_select_avoids_reprobing_missing_and_low_ram_bundles(void) {
     mock.missing_file_substr = "subghz_plugin_tpms.fal";
 
     SubGhzTxRx* txrx = subghz_txrx_alloc();
-    subghz_txrx_set_plugins_follow_preset(txrx, true);
     subghz_txrx_set_preset_internal(txrx, 433920000, 0 /* AM650 */, 0);
+    subghz_txrx_plugins_load(txrx);
 
     size_t idx_tpms = find_bundle_index("tpms");
     size_t idx_ws1 = find_bundle_index("ws1");
@@ -1166,11 +1328,11 @@ static void test_select_avoids_reprobing_missing_and_low_ram_bundles(void) {
     mock.heap_cost_per_load = 8 * 1024;
 
     txrx = subghz_txrx_alloc();
-    subghz_txrx_set_plugins_follow_preset(txrx, true);
     subghz_txrx_set_preset_internal(txrx, 433920000, 0 /* AM650 */, 0);
+    subghz_txrx_plugins_load(txrx);
 
     size_t idx_r1 = find_bundle_index("remotes1");
-    size_t idx_r3 = find_bundle_index("remotes3");
+    size_t idx_next = find_bundle_index("remotes3"); /* the next one */
     assert(subghz_txrx_plugins_get_loaded_count(txrx) == 2);
     assert(subghz_txrx_plugins_get_skipped_count(txrx) == 9);
     assert(subghz_txrx_plugins_get_bundle_status(txrx, idx_ws1) == SubGhzPluginStatusLowHeap);
@@ -1184,7 +1346,7 @@ static void test_select_avoids_reprobing_missing_and_low_ram_bundles(void) {
     assert(mock.plugin_load_count == 0);
     assert(subghz_txrx_plugins_get_loaded_count(txrx) == 2);
     assert(subghz_txrx_plugins_get_skipped_count(txrx) == 8);
-    assert(subghz_txrx_plugins_get_bundle_status(txrx, idx_r3) == SubGhzPluginStatusLowHeap);
+    assert(subghz_txrx_plugins_get_bundle_status(txrx, idx_next) == SubGhzPluginStatusLowHeap);
 
     /* Disabling a loaded bundle (remotes1) frees heap -> Low RAM bundles ARE re-probed. */
     initial_mask = subghz_txrx_plugins_get_disabled_mask(txrx);
@@ -1192,13 +1354,14 @@ static void test_select_avoids_reprobing_missing_and_low_ram_bundles(void) {
     subghz_txrx_plugins_set_bundle_disabled_deferred(txrx, idx_r1, true);
     assert(subghz_txrx_plugins_commit_disabled(txrx, initial_mask));
     assert(mock.stat_count > 0);
-    assert(subghz_txrx_plugins_get_bundle_status(txrx, idx_r3) == SubGhzPluginStatusLoaded);
+    assert(subghz_txrx_plugins_get_bundle_status(txrx, idx_next) == SubGhzPluginStatusLoaded);
     assert(subghz_txrx_plugins_get_loaded_count(txrx) == 2);
     assert(subghz_txrx_plugins_get_skipped_count(txrx) == 7);
 
     /* Switching modulation to FM476 re-probes wanted FM bundles cleanly. */
     mock_reset_counters();
     subghz_txrx_set_preset_internal(txrx, 433920000, 1 /* FM476 */, 0);
+    subghz_txrx_plugins_load(txrx);
     assert(mock.stat_count > 0);
     assert(subghz_txrx_plugins_get_loaded_count(txrx) == 2);
 
@@ -1209,6 +1372,9 @@ int main(void) {
     init_fake_bundle_eps();
     test_fm_startup_avoids_am_preload_and_allocs_receiver_once();
     test_tx_only_builtin_and_plugin_on_demand();
+    test_receiving_and_opening_a_signal();
+    test_built_in_bundles_are_not_loaded();
+    test_built_in_bundles_follow_the_settings();
     test_environment_load_plugins_populated_skips_fap_preload();
     test_environment_load_plugins_missing_or_empty_dir_extracts_assets();
     test_plugin_skip_reasons_and_disabled_persistence();

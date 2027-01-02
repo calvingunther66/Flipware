@@ -32,8 +32,6 @@ struct SubGhzTxRx {
 
     // Protocol plugins (loaded on demand in Add Manually and TX-only launches to save RAM/latency)
     SubGhzPlugins* plugins;
-    SubGhzPluginsModulation plugins_modulation;
-    bool plugins_selected;
     bool plugins_follow_preset;
     // What the receiver was last given, to give it again when it is allocated again
     SubGhzReceiverCallback rx_callback;

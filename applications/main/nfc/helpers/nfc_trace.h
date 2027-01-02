@@ -11,7 +11,7 @@ extern "C" {
 #endif
 
 #define NFC_TRACE_BUFFER_SIZE     (8192U)
-#define NFC_TRACE_MAX_FRAME_BYTES (256U)
+#define NFC_TRACE_MAX_FRAME_BYTES (258U)
 
 typedef struct NfcTrace NfcTrace;
 

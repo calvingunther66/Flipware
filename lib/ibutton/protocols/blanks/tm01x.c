@@ -12,6 +12,8 @@
 
 #define TM01X_CMD_FINALIZE_CYFRAL  0xCA
 #define TM01X_CMD_FINALIZE_METAKOM 0xCB
+#define TM01X_CMD_UNLOCK_1         0xD2
+#define TM01X_CMD_UNLOCK_2         0x74
 
 #define TM01X_ROM_SIZE 8U
 
@@ -26,10 +28,12 @@
 // https://domofon-master2009.narod.ru/publ/logicheskij_analizator_i_primer_ego_primenenija_dlja_issledovanija_protokola_zapisi_zagotovki_tm_01/1-1-0-16
 
 // 5 ms pause after each bit to let the blank complete the write
-#define TM01X_BIT_DELAY_US        5000
-#define TM01X_WRITE_FLAG_DELAY_US 5000
-// Pause after the blank is switched into the target mode
-#define TM01X_FINALIZE_DELAY_US   10000
+#define TM01X_BIT_DELAY_US           5000
+#define TM01X_WRITE_FLAG_DELAY_US    5000
+// Pause after the blank is switched into the target mode or unlocked
+#define TM01X_FINALIZE_DELAY_US      10000
+#define TM01X_UNLOCK_DELAY_US        10000
+#define TM01X_UNLOCK_VERIFY_ATTEMPTS 3U
 
 /** 36-bit frames a TM01x blank accepts. */
 typedef enum {
@@ -183,7 +187,7 @@ static bool tm01x_write_frame(OneWireHost* host, Tm01xFrame frame, uint32_t code
         return false;
     }
 
-    // Finalizing is one-way: a finalized blank cannot be written again, not even as a Dallas key
+    // Finalizing switches the blank out of 1-Wire mode until unlocked with tm01x_unlock()
     onewire_host_reset(host);
     onewire_host_write(host, tm01x_frames[frame].finalize_command);
     onewire_host_write_bit(host, true);
@@ -212,4 +216,66 @@ bool tm01x_write_cyfral(OneWireHost* host, uint32_t code) {
 
 bool tm01x_write_metakom(OneWireHost* host, uint32_t code) {
     return tm01x_write_frame(host, Tm01xFrameMetakom, code);
+}
+
+static bool tm01x_check_dallas_with_timings(OneWireHost* host) {
+    if(!onewire_host_reset(host)) {
+        return false;
+    }
+
+    onewire_host_write(host, TM01X_CMD_READ_ROM);
+
+    uint8_t rom[TM01X_ROM_SIZE];
+    onewire_host_read_bytes(host, rom, TM01X_ROM_SIZE);
+
+    bool all_zero = true;
+    bool all_ff = true;
+    for(size_t i = 0; i < TM01X_ROM_SIZE; ++i) {
+        if(rom[i] != 0x00) all_zero = false;
+        if(rom[i] != 0xFF) all_ff = false;
+    }
+
+    return !all_zero && !all_ff;
+}
+
+bool tm01x_check_dallas(OneWireHost* host) {
+    furi_check(host);
+
+    onewire_host_set_timings_tm01x(host);
+    return tm01x_check_dallas_with_timings(host);
+}
+
+bool tm01x_unlock(OneWireHost* host, Tm01xMode mode) {
+    furi_check(host);
+
+    Tm01xFrame frame;
+    switch(mode) {
+    case Tm01xModeCyfral:
+        frame = Tm01xFrameCyfral;
+        break;
+    case Tm01xModeMetakom:
+        frame = Tm01xFrameMetakom;
+        break;
+    default:
+        furi_crash("Invalid Tm01xMode");
+    }
+
+    onewire_host_set_timings_tm01x(host);
+
+    // Finalized blanks do not generate a 1-Wire presence pulse, so the reset
+    // return value is intentionally ignored before sending the unlock sequence.
+    onewire_host_reset(host);
+    onewire_host_write(host, TM01X_CMD_UNLOCK_1);
+    onewire_host_write(host, TM01X_CMD_UNLOCK_2);
+    onewire_host_write(host, tm01x_frames[frame].finalize_command);
+    furi_delay_us(TM01X_UNLOCK_DELAY_US);
+
+    for(size_t attempt = 0; attempt < TM01X_UNLOCK_VERIFY_ATTEMPTS; ++attempt) {
+        if(tm01x_check_dallas_with_timings(host)) {
+            return true;
+        }
+        furi_delay_us(TM01X_UNLOCK_DELAY_US);
+    }
+
+    return false;
 }

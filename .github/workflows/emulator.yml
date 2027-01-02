@@ -103,17 +103,28 @@ jobs:
         # smoke: boot, SD card, input, radios (scripts/smoke_test.py)
         # update: an update package installs (scripts/update_check.py)
         # vgm: the Video Game Module and Flipware's coprocessor (vgm_check.py --coproc)
+        # vgm2: the coprocessor protocol's version 2 (.github/emulator/vgm_v2.py)
+        # bench: the VGM Bench app (.github/emulator/vgm_bench.py)
         # ble: pairing and RPC over BLE (scripts/ble_check.py)
         # uart: the header's serial ports and the expansion link (scripts/uart_check.py)
         # lock: a module on the expansion port cannot unlock the PIN lock (scripts/lock_check.py)
         # fwbugs: regression checks for the FW-xx bugs fixed in Flipware (scripts/fwbugs_check.py)
-        check: [smoke, update, vgm, ble, uart, lock, fwbugs]
+        # ram: free heap in the big apps and Sub-GHz Read with a phone connected (scripts/ram_headroom_check.py)
+        # subghz: Sub-GHz Read decodes recorded remotes and sends one back (scripts/subghz_read_check.py)
+        # slots: libraries in flash, after damage and power loss (.github/emulator/slots_check.py)
+        # menus: every main-menu style loads from the SD card and works (scripts/menu_style_check.py)
+        check: [smoke, update, vgm, vgm2, bench, ble, uart, lock, slots, fwbugs, ram, subghz, menus]
     steps:
       - name: "Checkout code"
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 1
-          sparse-checkout: .github/emulator
+          sparse-checkout: |
+            .github/emulator
+            scripts
+            applications/debug/unit_tests/resources/unit_tests/subghz
+            applications/main/momentum_app/scenes
+            applications/services/gui/modules
 
       - name: "Get the firmware of the Build run"
         env:
@@ -154,8 +165,8 @@ jobs:
           docker run --rm --init --shm-size=1g \
             -v "$PWD/firmware:/firmware:ro" \
             -v "$PWD/out:/out" \
-            -v "$PWD/.github/emulator/run-check.sh:/run-check.sh:ro" \
-            "$IMAGE" /run-check.sh "${{ matrix.check }}" /firmware /out
+            -v "$PWD:/flipware:ro" \
+            "$IMAGE" /flipware/.github/emulator/run-check.sh "${{ matrix.check }}" /firmware /out
 
       - name: "Write the summary"
         if: ${{ !cancelled() }}

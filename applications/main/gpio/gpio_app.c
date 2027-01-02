@@ -71,6 +71,10 @@ GpioApp* gpio_app_alloc(void) {
     view_dispatcher_add_view(
         app->view_dispatcher, GpioAppViewI2CSfp, gpio_i2c_sfp_get_view(app->gpio_i2c_sfp));
 
+    app->gpio_vgm_pins = gpio_vgm_pins_alloc();
+    view_dispatcher_add_view(
+        app->view_dispatcher, GpioAppViewVgmPins, gpio_vgm_pins_get_view(app->gpio_vgm_pins));
+
     app->widget = widget_alloc();
     view_dispatcher_add_view(
         app->view_dispatcher, GpioAppViewUsbUartCloseRpc, widget_get_view(app->widget));
@@ -91,12 +95,14 @@ GpioApp* gpio_app_alloc(void) {
 
 void gpio_app_free(GpioApp* app) {
     furi_assert(app);
+    gpio_scene_vgm_link(app, false);
 
     // Views
     view_dispatcher_remove_view(app->view_dispatcher, GpioAppViewVarItemList);
     view_dispatcher_remove_view(app->view_dispatcher, GpioAppViewGpioTest);
     view_dispatcher_remove_view(app->view_dispatcher, GpioAppViewI2CScanner);
     view_dispatcher_remove_view(app->view_dispatcher, GpioAppViewI2CSfp);
+    view_dispatcher_remove_view(app->view_dispatcher, GpioAppViewVgmPins);
     view_dispatcher_remove_view(app->view_dispatcher, GpioAppViewUsbUart);
     view_dispatcher_remove_view(app->view_dispatcher, GpioAppViewUsbUartCfg);
     view_dispatcher_remove_view(app->view_dispatcher, GpioAppViewUsbUartCloseRpc);
@@ -108,6 +114,7 @@ void gpio_app_free(GpioApp* app) {
     dialog_ex_free(app->dialog);
     gpio_i2c_scanner_free(app->gpio_i2c_scanner);
     gpio_i2c_sfp_free(app->gpio_i2c_sfp);
+    gpio_vgm_pins_free(app->gpio_vgm_pins);
 
     // View dispatcher
     view_dispatcher_free(app->view_dispatcher);
@@ -131,6 +138,7 @@ int32_t gpio_app(void* p) {
 
     view_dispatcher_run(gpio_app->view_dispatcher);
 
+    scene_manager_stop(gpio_app->scene_manager);
     gpio_app_free(gpio_app);
 
     return 0;

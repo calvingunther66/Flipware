@@ -23,9 +23,19 @@ typedef enum {
     iButtonWorkerWriteNoEnabledTarget, // nothing enabled that can write this key
 } iButtonWorkerWriteResult;
 
+typedef enum {
+    iButtonWorkerEraseWaiting,
+    iButtonWorkerEraseDetecting,
+    iButtonWorkerEraseErasing,
+    iButtonWorkerEraseSuccess,
+    iButtonWorkerEraseAlreadyWritable,
+    iButtonWorkerEraseFailure,
+} iButtonWorkerEraseResult;
+
 typedef void (*iButtonWorkerReadCallback)(void* context);
 typedef void (*iButtonWorkerWriteCallback)(void* context, iButtonWorkerWriteResult result);
 typedef void (*iButtonWorkerEmulateCallback)(void* context, bool emulated);
+typedef void (*iButtonWorkerEraseCallback)(void* context, iButtonWorkerEraseResult result);
 
 typedef struct iButtonWorker iButtonWorker;
 
@@ -129,6 +139,23 @@ void ibutton_worker_emulate_set_callback(
  * @param key 
  */
 void ibutton_worker_emulate_start(iButtonWorker* worker, iButtonKey* key);
+
+/**
+ * Set "erase event" callback
+ * @param worker
+ * @param callback
+ * @param context
+ */
+void ibutton_worker_erase_set_callback(
+    iButtonWorker* worker,
+    iButtonWorkerEraseCallback callback,
+    void* context);
+
+/**
+ * Start TM01x erase mode
+ * @param worker
+ */
+void ibutton_worker_erase_start(iButtonWorker* worker);
 
 /**
  * Stop all modes

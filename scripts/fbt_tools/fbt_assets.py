@@ -5,11 +5,22 @@ from ansi.color import fg
 from SCons.Action import Action
 from SCons.Builder import Builder
 from SCons.Errors import StopError
+from SCons.Node.FS import Dir
 
 
 def _icons_emitter(target, source, env):
-    icons_src = env.GlobRecursive("*.png", env["ICON_SRC_DIR"])
-    icons_src += env.GlobRecursive("**/frame_rate", env["ICON_SRC_DIR"])
+    icon_src_dir = env["ICON_SRC_DIR"]
+    icons_src = []
+    for node in env.GlobRecursive("*", icon_src_dir):
+        if isinstance(node, Dir):
+            continue
+        name = node.name
+        if name.endswith(".png"):
+            icons_src.append(node)
+        elif name == "frame_rate":
+            rel = icon_src_dir.rel_path(node).replace("\\", "/")
+            if "/" in rel:
+                icons_src.append(node)
 
     target = [
         target[0].File(env.subst("${ICON_FILE_NAME}.c")),
@@ -73,56 +84,49 @@ def _packs_emitter(target, source, env):
     env.Replace(_PACKS_SRC_DIR=source_dir)
     target = set()
 
-    # Animations
-    target.update(
-        source_dir.rel_path(node)
-        for node in env.GlobRecursive("*/Anims/manifest.txt", source_dir.srcnode())
-    )
-    target.update(
-        source_dir.rel_path(node)
-        for node in env.GlobRecursive("*/Anims/**/*.bm", source_dir.srcnode())
-    )
-    target.update(
-        source_dir.rel_path(node).removesuffix(".png") + ".bm"
-        for node in env.GlobRecursive("*/Anims/**/*.png", source_dir.srcnode())
-    )
-    # Animated icons
-    target.update(
-        source_dir.rel_path(node)
-        for node in env.GlobRecursive("*/Icons/*/*/meta", source_dir.srcnode())
-    )
-    target.update(
-        source_dir.rel_path(node).removesuffix("frame_rate") + "meta"
-        for node in env.GlobRecursive("*/Icons/*/*/frame_rate", source_dir.srcnode())
-    )
-    target.update(
-        source_dir.rel_path(node)
-        for node in env.GlobRecursive("*/Icons/*/*/*.bm", source_dir.srcnode())
-    )
-    target.update(
-        source_dir.rel_path(node).removesuffix(".png") + ".bm"
-        for node in env.GlobRecursive("*/Icons/*/*/*.png", source_dir.srcnode())
-    )
-    # Static icons
-    target.update(
-        source_dir.rel_path(node)
-        for node in env.GlobRecursive("*/Icons/*/*.bmx", source_dir.srcnode())
-    )
-    target.update(
-        source_dir.rel_path(node).removesuffix(".png") + ".bmx"
-        for node in env.GlobRecursive("*/Icons/*/*.png", source_dir.srcnode())
-    )
-    # Fonts
-    target.update(
-        source_dir.rel_path(node)
-        for node in env.GlobRecursive("*/Fonts/*.u8f", source_dir.srcnode())
-    )
-    target.update(
-        source_dir.rel_path(node).removesuffix(".c") + ".u8f"
-        for node in env.GlobRecursive("*/Fonts/*.c", source_dir.srcnode())
-    )
+    for node in env.GlobRecursive("*", source_dir.srcnode()):
+        if isinstance(node, Dir):
+            continue
+        rel = source_dir.rel_path(node)
+        parts = rel.replace("\\", "/").split("/")
+        depth = len(parts)
+        name = parts[-1]
 
-    target = [target_dir.File(path) for path in target]
+        # Animations
+        if depth >= 3 and parts[-2] == "Anims" and name == "manifest.txt":
+            target.add(rel)
+        elif depth >= 4 and parts[-3] == "Anims":
+            if name.endswith(".bm"):
+                target.add(rel)
+            elif name.endswith(".png"):
+                target.add(rel.removesuffix(".png") + ".bm")
+
+        # Animated icons
+        if depth >= 5 and parts[-4] == "Icons":
+            if name == "meta":
+                target.add(rel)
+            elif name == "frame_rate":
+                target.add(rel.removesuffix("frame_rate") + "meta")
+            elif name.endswith(".bm"):
+                target.add(rel)
+            elif name.endswith(".png"):
+                target.add(rel.removesuffix(".png") + ".bm")
+
+        # Static icons
+        if depth >= 4 and parts[-3] == "Icons":
+            if name.endswith(".bmx"):
+                target.add(rel)
+            elif name.endswith(".png"):
+                target.add(rel.removesuffix(".png") + ".bmx")
+
+        # Fonts
+        if depth >= 3 and parts[-2] == "Fonts":
+            if name.endswith(".u8f"):
+                target.add(rel)
+            elif name.endswith(".c"):
+                target.add(rel.removesuffix(".c") + ".u8f")
+
+    target = [target_dir.File(path) for path in sorted(target)]
     return target, source
 
 

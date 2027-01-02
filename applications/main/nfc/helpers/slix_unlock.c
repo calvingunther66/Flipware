@@ -25,12 +25,6 @@ void slix_unlock_free(SlixUnlock* instance) {
     free(instance);
 }
 
-void slix_unlock_reset(SlixUnlock* instance) {
-    furi_assert(instance);
-
-    memset(instance, 0, sizeof(SlixUnlock));
-}
-
 void slix_unlock_set_method(SlixUnlock* instance, SlixUnlockMethod method) {
     furi_assert(instance);
 

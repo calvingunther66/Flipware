@@ -8,6 +8,7 @@
 
 #include <core/thread.h>
 #include <core/message_queue.h>
+#include <one_wire/one_wire_host.h>
 
 #include "ibutton_worker.h"
 
@@ -28,6 +29,7 @@ typedef enum {
     iButtonWorkerModeWriteId,
     iButtonWorkerModeWriteCopy,
     iButtonWorkerModeEmulate,
+    iButtonWorkerModeErase,
 } iButtonWorkerMode;
 
 struct iButtonWorker {
@@ -40,6 +42,7 @@ struct iButtonWorker {
     iButtonWorkerReadCallback read_cb;
     iButtonWorkerWriteCallback write_cb;
     iButtonWorkerEmulateCallback emulate_cb;
+    iButtonWorkerEraseCallback erase_cb;
 
     iButtonWriteTargetMask write_target_mask;
     /** Set once the app calls ibutton_worker_set_write_targets(): only such an app knows
@@ -47,6 +50,10 @@ struct iButtonWorker {
     bool write_targets_opted_in;
     // iButtonWriteTargetMax until a target is attempted; the name is derived, not copied.
     iButtonWriteTarget write_target;
+
+    OneWireHost* erase_host;
+    iButtonKey* erase_key;
+    iButtonWorkerEraseResult erase_last_result;
 
     void* cb_ctx;
 };

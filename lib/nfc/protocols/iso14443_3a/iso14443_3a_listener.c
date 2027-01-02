@@ -8,7 +8,7 @@
 
 #define TAG "Iso14443_3aListener"
 
-#define ISO14443_3A_LISTENER_MAX_BUFFER_SIZE (256)
+#define ISO14443_3A_LISTENER_MAX_BUFFER_SIZE (258)
 
 static bool iso14443_3a_listener_halt_received(BitBuffer* buf) {
     bool halt_cmd_received = false;

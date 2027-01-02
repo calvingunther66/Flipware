@@ -100,7 +100,8 @@ typedef enum {
  * @brief Coprocessor job frame flag bits.
  */
 typedef enum {
-    /** @brief Set on a job request chunk (Flipper -> module), clear on a result chunk (module -> Flipper). */
+    /** @brief Set on a job request chunk (Flipper -> module), clear on a result chunk
+     * (module -> Flipper). Set by the module, it marks an event, which gets no result. */
     ExpansionFrameCoprocFlagRequest = (1 << 0),
     /** @brief Set on the first chunk of a job message. */
     ExpansionFrameCoprocFlagFirst = (1 << 1),
@@ -109,6 +110,15 @@ typedef enum {
     /** @brief Set on a result chunk to indicate the job failed; payload (if any) is undefined. */
     ExpansionFrameCoprocFlagError = (1 << 3),
 } ExpansionFrameCoprocFlag;
+
+/**
+ * @brief Coprocessor window field of the flags byte (protocol v2).
+ *
+ * The upper four bits of a job request's flags say how many chunks of its
+ * result the sender takes before it has confirmed them. 0 means one at a time,
+ * which is also what a version 1 peer sends.
+ */
+#define EXPANSION_PROTOCOL_COPROC_WINDOW_SHIFT (4U)
 
 /**
  * @brief Maximum coprocessor job payload size per frame, in bytes.

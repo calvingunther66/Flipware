@@ -286,12 +286,6 @@ bool archive_favorites_rename(const char* src, const char* dst) {
     return result;
 }
 
-void archive_add_to_favorites(const char* file_path) {
-    furi_assert(file_path);
-
-    archive_file_append(ARCHIVE_FAV_PATH, "%s\n", file_path);
-}
-
 void archive_favorites_save(void* context) {
     furi_assert(context);
 

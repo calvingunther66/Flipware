@@ -241,14 +241,13 @@ void subghz_protocol_decoder_revers_rb2_reset(void* context) {
 void subghz_protocol_decoder_revers_rb2_addbit(void* context, bool data) {
     SubGhzProtocolDecoderRevers_RB2* instance = context;
     instance->decoder.decode_data = (instance->decoder.decode_data << 1) | data;
-    instance->decoder.decode_count_bit++;
 
-    if(instance->decoder.decode_count_bit >= 65) {
-        instance->decoder.decode_data = 0;
-        instance->decoder.decode_count_bit = 0;
-        return;
+    // decode_data holds the last 64 bits. The frames follow each other without a break in the
+    // Manchester code, so wherever receiving began, one frame fills it exactly once
+    if(instance->decoder.decode_count_bit <
+       subghz_protocol_revers_rb2_const.min_count_bit_for_found) {
+        instance->decoder.decode_count_bit++;
     }
-
     if(instance->decoder.decode_count_bit <
        subghz_protocol_revers_rb2_const.min_count_bit_for_found) {
         return;
@@ -257,10 +256,10 @@ void subghz_protocol_decoder_revers_rb2_addbit(void* context, bool data) {
     // Revers RB2 / RB2M Decoder
     // 02.2025 - @xMasterX (MMX)
 
-    uint16_t preamble = (instance->decoder.decode_data >> 48) & 0xFF;
+    uint16_t preamble = instance->decoder.decode_data >> 48;
     uint16_t stop_code = (instance->decoder.decode_data & 0x3FF);
 
-    if(preamble == 0xFF && stop_code == 0x200) {
+    if(preamble == 0xFFFF && stop_code == 0x200) {
         //Found header and stop code
         instance->generic.data = instance->decoder.decode_data;
         instance->generic.data_count_bit = instance->decoder.decode_count_bit;

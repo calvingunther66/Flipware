@@ -10,6 +10,7 @@
 #include <rpc/rpc.h>
 
 #include "expansion_protocol.h"
+#include "expansion_coproc.h"
 #include "expansion_module_present.h"
 
 #define TAG "ExpansionSrv"
@@ -32,8 +33,7 @@ uint32_t expansion_get_connection_generation(void) {
 // Was 768 bytes, sized for the original shallow call depth (frame
 // decode/encode only). Servicing outbound coprocessor sends now happens on
 // this same thread (expansion_worker_service_coproc_tx ->
-// expansion_worker_coproc_send_now -> expansion_worker_send_frame ->
-// expansion_protocol_encode), nested inside the existing receive-callback
+// expansion_worker_send_frame -> expansion_protocol_encode), nested inside the existing receive-callback
 // chain - a real stack watermark warning (248 bytes free) was observed at
 // 768, immediately followed by the worker repeatedly restarting. Bumped
 // with real headroom rather than the minimum that clears the warning.
@@ -51,13 +51,39 @@ uint32_t expansion_get_connection_generation(void) {
 #define EXPANSION_WORKER_DMA_CHUNK_SIZE (32UL)
 
 /**
- * @brief Maximum reassembled size of a single coprocessor job message.
+ * @brief Coproc chunks that the module may send before we have confirmed them.
  *
- * Applies independently to requests (outbound) and results (inbound); only
- * one inbound result and one outbound request are ever reassembled/in-flight
- * at a time per worker, so a single buffer of this size is kept for RX.
+ * Told to the module in every job request. All that the module may send on its
+ * own has to fit the UART's DMA ring: these chunks, a status for each chunk of
+ * ours, and a heartbeat. Then nothing is lost however late the ring's interrupt
+ * comes, and a flash erase holds it up for longer than the ring takes to fill.
  */
-#define EXPANSION_WORKER_COPROC_MAX_MESSAGE_SIZE (4096U)
+#define EXPANSION_WORKER_COPROC_RX_WINDOW (3U)
+
+// Chunks that we send before the module has confirmed them, at most
+#define EXPANSION_WORKER_COPROC_TX_WINDOW_MAX (8U)
+
+#define EXPANSION_WORKER_FRAME_SIZE(content) \
+    (sizeof(ExpansionFrameHeader) + (content) + sizeof(ExpansionFrameChecksum))
+static_assert(
+    EXPANSION_WORKER_COPROC_RX_WINDOW * EXPANSION_WORKER_FRAME_SIZE(sizeof(ExpansionFrameCoproc)) +
+            EXPANSION_WORKER_COPROC_TX_WINDOW_MAX *
+                EXPANSION_WORKER_FRAME_SIZE(sizeof(ExpansionFrameStatus)) +
+            EXPANSION_WORKER_FRAME_SIZE(0) <
+        FURI_HAL_SERIAL_DMA_BUFFER_SIZE,
+    "The module can send more than the DMA ring holds");
+
+// How long the worker keeps its higher priority after the last job or event
+#define EXPANSION_WORKER_COPROC_PRIORITY_MS (5000UL)
+
+volatile uint32_t expansion_coproc_event_mask = 0;
+
+// Chunks that a message of this size takes; an empty one still takes one.
+static uint16_t expansion_worker_coproc_chunks(size_t data_size) {
+    return data_size ? (data_size + EXPANSION_PROTOCOL_COPROC_MAX_PAYLOAD_SIZE - 1) /
+                           EXPANSION_PROTOCOL_COPROC_MAX_PAYLOAD_SIZE :
+                       1;
+}
 
 typedef enum {
     ExpansionWorkerStateHandShake,
@@ -111,49 +137,46 @@ struct ExpansionWorker {
     // valid whether or not RPC is active.
     FuriSemaphore* tx_semaphore;
 
-    // Multi-chunk outbound coproc send state. A send is driven one chunk at
-    // a time, ack-by-ack, from the Status-frame branches below - never by
-    // blocking on tx_semaphore in a loop, since that would block the only
-    // thread that can ever process the ack that releases it (a self-deadlock
-    // hit and root-caused this session: chunk 1 always succeeded because
-    // tx_semaphore starts available, chunk 2 always timed out because
-    // nothing could ever release it back). NULL when idle.
+    // Outbound coproc send state. Chunks go out in bursts of up to the
+    // request's window: the worker acquires tx_semaphore, sends a burst, and
+    // releases the semaphore when the module has confirmed all of it. RPC gets
+    // its turn between bursts, and since a Data frame and a coproc chunk are
+    // never unconfirmed at the same time, every status is clearly for the one
+    // or the other.
     //
-    // tx_semaphore is shared with the RPC channel, so acquiring it for a
-    // chunk is always attempted non-blocking (timeout 0): if RPC currently
-    // holds it, coproc_tx_chunk_sent stays false and the SAME chunk is
-    // retried on the next Status ack (which - since the single-slot
-    // semaphore guarantees only one sender's chunk can ever be outstanding -
-    // is necessarily the ack for whichever send just released it, ours or
-    // RPC's; either way it's a fresh opportunity to try again). Once a chunk
-    // acquire does succeed, coproc_tx_chunk_sent is set true, and the ack
-    // that follows is then unambiguously ours, so the next call advances to
-    // coproc_tx_chunk_next + 1 instead of retrying. coproc_run()'s own
-    // timeout is the backstop if RPC traffic never leaves a gap.
-    ExpansionCoprocTxRequest* coproc_tx_active;
+    // A burst is started and continued from the worker's receive loop, never
+    // by blocking on tx_semaphore there: this is the only thread that can
+    // process the status that releases it. If RPC holds the semaphore the
+    // burst is tried again on the next status, which must be the one for RPC's
+    // frame.
+    ExpansionCoprocTxRequest* coproc_tx_active; // NULL when idle
     // Set by the worker thread once it stops servicing coproc sends.
     volatile bool coproc_tx_closed;
     uint16_t coproc_tx_chunk_next;
-    uint16_t coproc_tx_chunk_total;
-    bool coproc_tx_chunk_sent;
+    // Worker thread only: chunks sent and not yet confirmed, whether one was
+    // refused, and whose they are (the sender may give up meanwhile).
+    uint8_t coproc_tx_unconfirmed;
+    bool coproc_tx_refused;
+    ExpansionCoprocTxRequest* coproc_tx_burst_req;
 
     FuriHalSerialId serial_id;
     FuriHalSerialHandle* serial_handle;
 
     RpcSession* rpc_session;
 
-    ExpansionCoprocCallback coproc_callback;
-    void* coproc_cb_context;
-
-    // Inbound coprocessor message reassembly state (results only; job
-    // requests arriving from the module are not supported in this version
-    // and are silently dropped).
+    // Inbound coprocessor message (a job's result, or an event) that is being
+    // put together. The buffer exists only while one is, not for as long as a
+    // module is attached (the VGM stays attached all day), and is only as big
+    // as the message says it needs.
     uint16_t coproc_rx_job_id;
     uint16_t coproc_rx_chunk_next;
     size_t coproc_rx_len;
-    // Allocated while a coprocessor result is being reassembled, not for as
-    // long as a module is attached (the VGM stays attached all day).
+    size_t coproc_rx_size;
     uint8_t* coproc_rx_buf;
+
+    // See expansion_worker_update_priority()
+    uint32_t coproc_last_tick;
+    bool coproc_priority;
 
     ExpansionWorkerState state;
     ExpansionWorkerExitReason exit_reason;
@@ -211,28 +234,15 @@ static void expansion_worker_serial_rx_dma_callback(
     }
 }
 
-typedef enum {
-    ExpansionCoprocChunkSent, // Acquired tx_semaphore and sent - wait for its ack.
-    ExpansionCoprocChunkBusy, // tx_semaphore currently held by RPC - retry on the next ack.
-    ExpansionCoprocChunkFailed, // A real send failure - give up on this job.
-    ExpansionCoprocChunkCancelled, // Request was cancelled before chunk could be built.
-} ExpansionCoprocChunkResult;
+static bool expansion_worker_send_frame(ExpansionWorker* instance, const ExpansionFrame* frame);
 
-static ExpansionCoprocChunkResult expansion_worker_coproc_send_chunk(
-    ExpansionWorker* instance,
-    uint16_t chunk_seq,
-    ExpansionCoprocTxRequest** out_req);
-
-// Finishes the active multi-chunk coproc send with the given result if it
-// still matches `expected_req` (or unconditionally if `expected_req == NULL`),
-// releasing its caller (blocked on req->done).
+// Ends the active coproc send, if it still is `req`, and wakes its caller.
 static void expansion_worker_finish_coproc_tx(
     ExpansionWorker* instance,
-    ExpansionCoprocTxRequest* expected_req,
+    ExpansionCoprocTxRequest* req,
     bool success) {
     furi_mutex_acquire(instance->coproc_tx_mutex, FuriWaitForever);
-    ExpansionCoprocTxRequest* req = instance->coproc_tx_active;
-    if(req != NULL && (expected_req == NULL || req == expected_req)) {
+    if(req && instance->coproc_tx_active == req) {
         instance->coproc_tx_active = NULL;
         req->success = success;
         furi_semaphore_release(req->done);
@@ -240,92 +250,127 @@ static void expansion_worker_finish_coproc_tx(
     furi_mutex_release(instance->coproc_tx_mutex);
 }
 
-// Attempts to (re)send instance->coproc_tx_chunk_next. On Busy, leaves state
-// as-is for a retry on the next ack (see coproc_tx_chunk_sent's doc comment
-// on the struct). On Failed, ends the job.
-static void expansion_worker_attempt_coproc_chunk(ExpansionWorker* instance) {
-    ExpansionCoprocTxRequest* req = NULL;
-    const ExpansionCoprocChunkResult res =
-        expansion_worker_coproc_send_chunk(instance, instance->coproc_tx_chunk_next, &req);
-
-    switch(res) {
-    case ExpansionCoprocChunkSent:
-        furi_mutex_acquire(instance->coproc_tx_mutex, FuriWaitForever);
-        if(instance->coproc_tx_active == req) {
-            instance->coproc_tx_chunk_sent = true;
-        }
-        furi_mutex_release(instance->coproc_tx_mutex);
-        break;
-    case ExpansionCoprocChunkBusy:
-        furi_mutex_acquire(instance->coproc_tx_mutex, FuriWaitForever);
-        if(instance->coproc_tx_active == req) {
-            instance->coproc_tx_chunk_sent = false;
-        }
-        furi_mutex_release(instance->coproc_tx_mutex);
-        break;
-    case ExpansionCoprocChunkFailed:
-        expansion_worker_finish_coproc_tx(instance, req, false);
-        break;
-    case ExpansionCoprocChunkCancelled:
-        break;
+// The worker has a low priority, so that a busy app loses frames of the mirrored
+// screen and not its speed. But then an app that is busy for as long as
+// EXPANSION_PROTOCOL_TIMEOUT_MS also loses the link, and one that works with the
+// module needs it. So while there are jobs and events, the worker has the priority
+// of an app, and with that its share of the time.
+// Only ever called from the worker's own thread.
+static void expansion_worker_update_priority(ExpansionWorker* instance, bool coproc) {
+    if(coproc) {
+        instance->coproc_last_tick = furi_get_tick();
+    } else if(
+        furi_get_tick() - instance->coproc_last_tick <
+        furi_ms_to_ticks(EXPANSION_WORKER_COPROC_PRIORITY_MS)) {
+        return;
     }
+    if(coproc == instance->coproc_priority) return;
+    instance->coproc_priority = coproc;
+    furi_thread_set_current_priority(coproc ? FuriThreadPriorityNormal : FuriThreadPriorityLow);
 }
 
-// Drains any pending outbound coprocessor job requests and attempts the
-// first chunk. Only ever called from the worker's own thread.
-static void expansion_worker_service_coproc_tx(ExpansionWorker* instance) {
+// Copies the active send's next chunk into `frame` and its window into
+// `window`: once this returns, the caller may give up at any time and take the
+// request away. Takes the next queued send if there is no active one. Returns
+// the send that the chunk belongs to, only to compare it, or NULL if there is
+// nothing (more) to send.
+static ExpansionCoprocTxRequest* expansion_worker_coproc_next_chunk(
+    ExpansionWorker* instance,
+    ExpansionFrame* frame,
+    uint8_t* window) {
     furi_mutex_acquire(instance->coproc_tx_mutex, FuriWaitForever);
-    if(instance->coproc_tx_active) {
-        furi_mutex_release(instance->coproc_tx_mutex);
-        return;
+    if(!instance->coproc_tx_active && !instance->coproc_tx_unconfirmed &&
+       furi_message_queue_get(instance->coproc_tx_queue, &instance->coproc_tx_active, 0) ==
+           FuriStatusOk) {
+        instance->coproc_tx_chunk_next = 0;
     }
 
-    ExpansionCoprocTxRequest* req = NULL;
-    if(furi_message_queue_get(instance->coproc_tx_queue, &req, 0) != FuriStatusOk) {
-        furi_mutex_release(instance->coproc_tx_mutex);
-        return;
+    ExpansionCoprocTxRequest* req = instance->coproc_tx_active;
+    const uint16_t seq = instance->coproc_tx_chunk_next;
+    const uint16_t total = req ? expansion_worker_coproc_chunks(req->data_size) : 0;
+    if(seq >= total) {
+        req = NULL;
+    } else {
+        const size_t offset = (size_t)seq * EXPANSION_PROTOCOL_COPROC_MAX_PAYLOAD_SIZE;
+        ExpansionFrameCoproc* chunk = &frame->content.coproc;
+        frame->header.type = ExpansionFrameTypeCoproc;
+        chunk->job_id = req->job_id;
+        chunk->task_type = req->task_type;
+        chunk->flags =
+            ExpansionFrameCoprocFlagRequest | (seq == 0 ? ExpansionFrameCoprocFlagFirst : 0) |
+            (seq + 1 == total ? ExpansionFrameCoprocFlagLast : 0) |
+            (EXPANSION_WORKER_COPROC_RX_WINDOW << EXPANSION_PROTOCOL_COPROC_WINDOW_SHIFT);
+        chunk->chunk_seq = seq;
+        chunk->chunk_total = total;
+        chunk->payload_len =
+            MIN(req->data_size - offset, (size_t)EXPANSION_PROTOCOL_COPROC_MAX_PAYLOAD_SIZE);
+        memcpy(chunk->payload, req->data + offset, chunk->payload_len);
+        instance->coproc_tx_chunk_next = seq + 1;
+        *window = req->window;
     }
-
-    instance->coproc_tx_active = req;
-    instance->coproc_tx_chunk_next = 0;
-    instance->coproc_tx_chunk_sent = false;
-    instance->coproc_tx_chunk_total =
-        req->data_size == 0 ?
-            1 :
-            (uint16_t)((req->data_size + EXPANSION_PROTOCOL_COPROC_MAX_PAYLOAD_SIZE - 1) /
-                       EXPANSION_PROTOCOL_COPROC_MAX_PAYLOAD_SIZE);
     furi_mutex_release(instance->coproc_tx_mutex);
-
-    expansion_worker_attempt_coproc_chunk(instance);
+    return req;
 }
 
-// Called from the Status-frame branches below once tx_semaphore has been
-// released for an ack. No-op if no coproc send is active. Otherwise: if the
-// ack is for our own last-sent chunk, advances (or finishes, if that was the
-// last chunk); if our last attempt never actually got a chunk out (someone
-// else's ack, e.g. RPC's), retries the same chunk now that a slot is free.
-static void expansion_worker_advance_coproc_tx(ExpansionWorker* instance) {
-    furi_mutex_acquire(instance->coproc_tx_mutex, FuriWaitForever);
-    if(!instance->coproc_tx_active) {
-        furi_mutex_release(instance->coproc_tx_mutex);
+// Sends the next burst, if there is something to send and no frame of ours is
+// waiting for its status. Only ever called from the worker's own thread.
+// tx_held: the caller holds tx_semaphore and hands it over.
+static void expansion_worker_service_coproc_tx(ExpansionWorker* instance, bool tx_held) {
+    if(!tx_held && (instance->coproc_tx_unconfirmed ||
+                    furi_semaphore_acquire(instance->tx_semaphore, 0) != FuriStatusOk)) {
         return;
     }
 
-    if(instance->coproc_tx_chunk_sent) {
-        instance->coproc_tx_chunk_next++;
-        if(instance->coproc_tx_chunk_next >= instance->coproc_tx_chunk_total) {
-            ExpansionCoprocTxRequest* req = instance->coproc_tx_active;
-            instance->coproc_tx_active = NULL;
-            req->success = true;
-            furi_semaphore_release(req->done);
-            furi_mutex_release(instance->coproc_tx_mutex);
-            return;
+    ExpansionFrame frame;
+    ExpansionCoprocTxRequest* req;
+    uint8_t window = 0;
+    instance->coproc_tx_burst_req = NULL;
+    instance->coproc_tx_refused = false;
+    while((req = expansion_worker_coproc_next_chunk(instance, &frame, &window))) {
+        instance->coproc_tx_burst_req = req;
+        expansion_worker_update_priority(instance, true);
+        if(!expansion_worker_send_frame(instance, &frame)) {
+            expansion_worker_finish_coproc_tx(instance, req, false);
+            break;
         }
-        instance->coproc_tx_chunk_sent = false;
+        if(++instance->coproc_tx_unconfirmed >=
+           MIN(window, EXPANSION_WORKER_COPROC_TX_WINDOW_MAX)) {
+            break;
+        }
     }
-    furi_mutex_release(instance->coproc_tx_mutex);
 
-    expansion_worker_attempt_coproc_chunk(instance);
+    if(!instance->coproc_tx_unconfirmed) furi_semaphore_release(instance->tx_semaphore);
+}
+
+// Every status comes through here. Returns false if the link has to go down.
+static bool expansion_worker_handle_status(ExpansionWorker* instance, uint8_t error) {
+    // After RPC's frame a waiting burst goes first, without letting go of the
+    // semaphore: RPC's thread would take it before this one gets to run again,
+    // and a steady screen stream would keep coproc out. After a burst it is
+    // RPC's turn.
+    const bool was_rpc = !instance->coproc_tx_unconfirmed;
+    if(was_rpc) {
+        if(error != ExpansionFrameErrorNone) return false;
+    } else {
+        // For a coproc chunk. A refused one ends its message, not the link.
+        if(error != ExpansionFrameErrorNone) instance->coproc_tx_refused = true;
+        if(--instance->coproc_tx_unconfirmed) return true;
+
+        ExpansionCoprocTxRequest* req = instance->coproc_tx_burst_req;
+        furi_mutex_acquire(instance->coproc_tx_mutex, FuriWaitForever);
+        const bool complete = instance->coproc_tx_active == req &&
+                              instance->coproc_tx_chunk_next >=
+                                  expansion_worker_coproc_chunks(req->data_size);
+        furi_mutex_release(instance->coproc_tx_mutex);
+        if(complete || instance->coproc_tx_refused) {
+            expansion_worker_finish_coproc_tx(instance, req, !instance->coproc_tx_refused);
+        }
+        furi_semaphore_release(instance->tx_semaphore);
+        // If RPC's thread waits for that, let it: it may have the same priority
+        furi_thread_yield();
+    }
+    expansion_worker_service_coproc_tx(instance, was_rpc);
+    return true;
 }
 
 static size_t expansion_worker_receive_callback(uint8_t* data, size_t data_size, void* context) {
@@ -352,8 +397,9 @@ static size_t expansion_worker_receive_callback(uint8_t* data, size_t data_size,
         // 0xFFFFFFFE), not a flag-bit union, and happens to have bit 3 set -
         // the same bit as ExpansionWorkerFlagCoprocTx - so a bitmask
         // approach would spuriously fire this on every plain timeout tick.
-        if(!(flags & FuriFlagError) && (flags & ExpansionWorkerFlagCoprocTx)) {
-            expansion_worker_service_coproc_tx(instance);
+        if(!(flags & FuriFlagError) && (flags & ExpansionWorkerFlagCoprocTx) &&
+           instance->tx_semaphore) {
+            expansion_worker_service_coproc_tx(instance, false);
         }
 
         if(flags & FuriFlagError) {
@@ -406,13 +452,10 @@ static size_t
     return furi_hal_serial_dma_tx(instance->serial_handle, data, data_size, false) ? data_size : 0;
 }
 
-static inline bool
-    expansion_worker_send_frame(ExpansionWorker* instance, const ExpansionFrame* frame) {
-    // The RPC (via expansion_worker_rpc_send_callback, called from the RPC
-    // session's own thread) and coprocessor (via expansion_worker_coproc_send,
-    // called from an arbitrary caller thread) send paths both funnel through
-    // here concurrently with the worker's own thread's ACK/heartbeat sends -
-    // serialize actual UART writes so frames never interleave on the wire.
+static bool expansion_worker_send_frame(ExpansionWorker* instance, const ExpansionFrame* frame) {
+    // RPC sends from its session's own thread (see
+    // expansion_worker_rpc_send_callback), the rest comes from the worker's
+    // thread: keep the frames of the two from interleaving on the wire.
     furi_mutex_acquire(instance->tx_mutex, FuriWaitForever);
     const bool success =
         expansion_protocol_encode(frame, expansion_worker_send_callback, instance) ==
@@ -542,69 +585,72 @@ static bool expansion_worker_handle_state_handshake(
     return success;
 }
 
-// Reassembles inbound coprocessor result chunks and, once a message is
-// complete, invokes the registered callback. Always ACKs (Status) the frame;
-// out-of-sequence or oversized messages are dropped and NAK'd rather than
-// killing the connection. Request-flagged frames (module -> Flipper job
-// submission) are not supported in this version and are silently dropped.
 static void expansion_worker_coproc_rx_release(ExpansionWorker* instance) {
     free(instance->coproc_rx_buf);
     instance->coproc_rx_buf = NULL;
-    instance->coproc_rx_chunk_next = 0;
-    instance->coproc_rx_len = 0;
 }
 
+// Starts a message. Returns false to refuse it: nobody wants the event, or it
+// is too big, or RAM is short (a job's caller then computes the result itself).
+static bool
+    expansion_worker_coproc_rx_begin(ExpansionWorker* instance, const ExpansionFrameCoproc* chunk) {
+    expansion_worker_coproc_rx_release(instance);
+    instance->coproc_rx_job_id = chunk->job_id;
+    instance->coproc_rx_chunk_next = 0;
+    instance->coproc_rx_len = 0;
+    instance->coproc_rx_size =
+        (size_t)chunk->chunk_total * EXPANSION_PROTOCOL_COPROC_MAX_PAYLOAD_SIZE;
+
+    if((chunk->flags & ExpansionFrameCoprocFlagRequest) &&
+       (chunk->task_type >= 32 || !(expansion_coproc_event_mask & (1UL << chunk->task_type)))) {
+        return false;
+    }
+    if(!chunk->chunk_total ||
+       chunk->chunk_total >
+           expansion_worker_coproc_chunks(EXPANSION_WORKER_COPROC_MAX_MESSAGE_SIZE) ||
+       memmgr_heap_get_max_free_block() < instance->coproc_rx_size + 512) {
+        return false;
+    }
+    instance->coproc_rx_buf = malloc(instance->coproc_rx_size);
+    return true;
+}
+
+// Takes a chunk of an inbound message and hands the message on once it is
+// complete. Always answers with a status: a message that isn't wanted, is out
+// of order or doesn't fit is refused, which doesn't take the link down.
 static bool expansion_worker_handle_coproc_frame(
     ExpansionWorker* instance,
     const ExpansionFrame* rx_frame) {
-    const ExpansionFrameCoproc* coproc = &rx_frame->content.coproc;
-    ExpansionFrameError ack_error = ExpansionFrameErrorNone;
+    const ExpansionFrameCoproc* chunk = &rx_frame->content.coproc;
+    bool ok = !(chunk->flags & ExpansionFrameCoprocFlagFirst) ||
+              expansion_worker_coproc_rx_begin(instance, chunk);
 
-    do {
-        if(coproc->flags & ExpansionFrameCoprocFlagRequest) break;
-
-        if(coproc->flags & ExpansionFrameCoprocFlagFirst) {
-            instance->coproc_rx_job_id = coproc->job_id;
-            instance->coproc_rx_chunk_next = 0;
-            instance->coproc_rx_len = 0;
-            // NAK instead of crashing when RAM is short: the job's caller
-            // then falls back to computing the result locally.
-            if(!instance->coproc_rx_buf && memmgr_heap_get_max_free_block() >=
-                                               EXPANSION_WORKER_COPROC_MAX_MESSAGE_SIZE + 512) {
-                instance->coproc_rx_buf = malloc(EXPANSION_WORKER_COPROC_MAX_MESSAGE_SIZE);
-            }
-        }
-
-        if(!instance->coproc_rx_buf || coproc->job_id != instance->coproc_rx_job_id ||
-           coproc->chunk_seq != instance->coproc_rx_chunk_next ||
-           coproc->payload_len >
-               EXPANSION_WORKER_COPROC_MAX_MESSAGE_SIZE - instance->coproc_rx_len) {
-            expansion_worker_coproc_rx_release(instance);
-            ack_error = ExpansionFrameErrorUnknown;
-            break;
-        }
-
+    ok = ok && instance->coproc_rx_buf && chunk->job_id == instance->coproc_rx_job_id &&
+         chunk->chunk_seq == instance->coproc_rx_chunk_next &&
+         chunk->payload_len <= instance->coproc_rx_size - instance->coproc_rx_len;
+    if(ok) {
         memcpy(
-            instance->coproc_rx_buf + instance->coproc_rx_len,
-            coproc->payload,
-            coproc->payload_len);
-        instance->coproc_rx_len += coproc->payload_len;
+            instance->coproc_rx_buf + instance->coproc_rx_len, chunk->payload, chunk->payload_len);
+        instance->coproc_rx_len += chunk->payload_len;
         instance->coproc_rx_chunk_next++;
+    }
 
-        if(coproc->flags & ExpansionFrameCoprocFlagLast) {
-            if(instance->coproc_callback) {
-                instance->coproc_callback(
-                    instance->coproc_cb_context,
-                    coproc->job_id,
-                    (coproc->flags & ExpansionFrameCoprocFlagError) != 0,
-                    instance->coproc_rx_buf,
-                    instance->coproc_rx_len);
-            }
-            expansion_worker_coproc_rx_release(instance);
-        }
-    } while(false);
+    if(ok && (chunk->flags & ExpansionFrameCoprocFlagLast)) {
+        expansion_coproc_dispatch(&(const ExpansionCoprocMessage){
+            .job_id = chunk->job_id,
+            .task_type = chunk->task_type,
+            .is_event = (chunk->flags & ExpansionFrameCoprocFlagRequest) != 0,
+            .is_error = (chunk->flags & ExpansionFrameCoprocFlagError) != 0,
+            .data = instance->coproc_rx_buf,
+            .data_size = instance->coproc_rx_len,
+        });
+        expansion_worker_coproc_rx_release(instance);
+    } else if(!ok) {
+        expansion_worker_coproc_rx_release(instance);
+    }
 
-    return expansion_worker_send_status_response(instance, ack_error);
+    return expansion_worker_send_status_response(
+        instance, ok ? ExpansionFrameErrorNone : ExpansionFrameErrorUnknown);
 }
 
 static bool expansion_worker_handle_state_connected(
@@ -639,9 +685,7 @@ static bool expansion_worker_handle_state_connected(
             if(!expansion_worker_handle_coproc_frame(instance, rx_frame)) break;
 
         } else if(rx_frame->header.type == ExpansionFrameTypeStatus) {
-            if(rx_frame->content.status.error != ExpansionFrameErrorNone) break;
-            furi_semaphore_release(instance->tx_semaphore);
-            expansion_worker_advance_coproc_tx(instance);
+            if(!expansion_worker_handle_status(instance, rx_frame->content.status.error)) break;
 
         } else {
             break;
@@ -687,9 +731,7 @@ static bool expansion_worker_handle_state_rpc_active(
             if(!expansion_worker_send_status_response(instance, ExpansionFrameErrorNone)) break;
 
         } else if(rx_frame->header.type == ExpansionFrameTypeStatus) {
-            if(rx_frame->content.status.error != ExpansionFrameErrorNone) break;
-            furi_semaphore_release(instance->tx_semaphore);
-            expansion_worker_advance_coproc_tx(instance);
+            if(!expansion_worker_handle_status(instance, rx_frame->content.status.error)) break;
 
         } else if(rx_frame->header.type == ExpansionFrameTypeHeartbeat) {
             if(!expansion_worker_send_heartbeat(instance)) break;
@@ -727,6 +769,8 @@ static inline void expansion_worker_state_machine(ExpansionWorker* instance) {
             // exit_reason) is the one that matters.
             break;
         }
+        expansion_worker_update_priority(
+            instance, rx_frame.header.type == ExpansionFrameTypeCoproc);
         if(!expansion_handlers[instance->state](instance, &rx_frame)) {
             FURI_LOG_E(
                 TAG,
@@ -818,17 +862,13 @@ ExpansionWorker* expansion_worker_alloc(FuriHalSerialId serial_id) {
     instance->coproc_tx_active = NULL;
     instance->coproc_tx_closed = false;
     instance->coproc_tx_chunk_next = 0;
-    instance->coproc_tx_chunk_total = 0;
-    instance->coproc_tx_chunk_sent = false;
+    instance->coproc_tx_unconfirmed = 0;
     instance->serial_id = serial_id;
 
-    instance->coproc_callback = NULL;
-    instance->coproc_cb_context = NULL;
-    instance->coproc_rx_job_id = 0;
-    instance->coproc_rx_chunk_next = 0;
-    instance->coproc_rx_len = 0;
     instance->coproc_rx_buf = NULL;
     instance->last_rx_error_event = 0;
+    instance->coproc_last_tick = 0;
+    instance->coproc_priority = false;
 
     // Improves responsiveness in heavy games at the expense of dropped frames
     furi_thread_set_priority(instance->thread, FuriThreadPriorityLow);
@@ -856,14 +896,6 @@ void expansion_worker_set_callback(
     instance->cb_context = context;
 }
 
-void expansion_worker_set_coproc_callback(
-    ExpansionWorker* instance,
-    ExpansionCoprocCallback callback,
-    void* context) {
-    instance->coproc_callback = callback;
-    instance->coproc_cb_context = context;
-}
-
 void expansion_worker_start(ExpansionWorker* instance) {
     furi_thread_start(instance->thread);
 }
@@ -873,75 +905,8 @@ void expansion_worker_stop(ExpansionWorker* instance) {
     furi_thread_join(instance->thread);
 }
 
-// Sends a single chunk of the active coproc send (instance->coproc_tx_active).
-// Called either to kick off chunk 0, or from a Status-ack handler to send the
-// next chunk - never in a loop that blocks waiting for the ack of the chunk
-// it just sent, since that ack can only ever be processed by this same
-// thread returning to its normal receive loop (see the struct comment on
-// coproc_tx_active for the self-deadlock this replaced).
-static ExpansionCoprocChunkResult expansion_worker_coproc_send_chunk(
-    ExpansionWorker* instance,
-    uint16_t chunk_seq,
-    ExpansionCoprocTxRequest** out_req) {
-    // Snapshot the current chunk into a stack-allocated ExpansionFrame while
-    // holding coproc_tx_mutex, then release the mutex before touching
-    // tx_semaphore or UART DMA so a concurrent cancel can never race with
-    // reading req->data.
-    furi_mutex_acquire(instance->coproc_tx_mutex, FuriWaitForever);
-    ExpansionCoprocTxRequest* req = instance->coproc_tx_active;
-    if(req == NULL) {
-        furi_mutex_release(instance->coproc_tx_mutex);
-        return ExpansionCoprocChunkCancelled;
-    }
-
-    const uint16_t chunk_total = instance->coproc_tx_chunk_total;
-    const size_t offset = (size_t)chunk_seq * EXPANSION_PROTOCOL_COPROC_MAX_PAYLOAD_SIZE;
-    const size_t chunk_len =
-        MIN(req->data_size - offset, (size_t)EXPANSION_PROTOCOL_COPROC_MAX_PAYLOAD_SIZE);
-
-    uint8_t flags = ExpansionFrameCoprocFlagRequest;
-    if(chunk_seq == 0) flags |= ExpansionFrameCoprocFlagFirst;
-    if(chunk_seq == chunk_total - 1) flags |= ExpansionFrameCoprocFlagLast;
-
-    ExpansionFrame frame = {
-        .header.type = ExpansionFrameTypeCoproc,
-        .content.coproc =
-            {
-                .job_id = req->job_id,
-                .task_type = req->task_type,
-                .flags = flags,
-                .chunk_seq = chunk_seq,
-                .chunk_total = chunk_total,
-                .payload_len = chunk_len,
-            },
-    };
-    memcpy(frame.content.coproc.payload, req->data + offset, chunk_len);
-    furi_mutex_release(instance->coproc_tx_mutex);
-
-    if(out_req) *out_req = req;
-
-    // Non-blocking: if RPC currently holds tx_semaphore, don't wait for it
-    // here (this thread is the only one that can ever process the ack that
-    // would release it) - report Busy so the caller retries on the next ack
-    // instead.
-    if(furi_semaphore_acquire(instance->tx_semaphore, 0) != FuriStatusOk) {
-        return ExpansionCoprocChunkBusy;
-    }
-
-    if(!expansion_worker_send_frame(instance, &frame)) {
-        furi_semaphore_release(instance->tx_semaphore);
-        return ExpansionCoprocChunkFailed;
-    }
-
-    return ExpansionCoprocChunkSent;
-}
-
 uint32_t expansion_worker_coproc_wait_timeout_ms(size_t data_size) {
-    const uint32_t chunk_total =
-        data_size == 0 ? 1 :
-                         (uint32_t)((data_size + EXPANSION_PROTOCOL_COPROC_MAX_PAYLOAD_SIZE - 1) /
-                                    EXPANSION_PROTOCOL_COPROC_MAX_PAYLOAD_SIZE);
-    return EXPANSION_PROTOCOL_TIMEOUT_MS * (chunk_total + 2);
+    return EXPANSION_PROTOCOL_TIMEOUT_MS * (expansion_worker_coproc_chunks(data_size) + 2);
 }
 
 bool expansion_worker_coproc_enqueue(ExpansionWorker* instance, ExpansionCoprocTxRequest* req) {
@@ -978,39 +943,4 @@ void expansion_worker_coproc_cancel(ExpansionWorker* instance, ExpansionCoprocTx
         }
     }
     furi_mutex_release(instance->coproc_tx_mutex);
-}
-
-bool expansion_worker_coproc_send(
-    ExpansionWorker* instance,
-    uint16_t job_id,
-    uint8_t task_type,
-    const uint8_t* data,
-    size_t data_size) {
-    // Never touch tx_semaphore or the UART handle from this (caller's)
-    // thread - hand the request to the worker thread and block on a
-    // dedicated, bounded-wait completion semaphore instead.
-    ExpansionCoprocTxRequest req = {
-        .job_id = job_id,
-        .task_type = task_type,
-        .data = data,
-        .data_size = data_size,
-        .success = false,
-        .done = furi_semaphore_alloc(1, 0),
-    };
-
-    bool success = false;
-    if(expansion_worker_coproc_enqueue(instance, &req)) {
-        const uint32_t wait_ms = expansion_worker_coproc_wait_timeout_ms(data_size);
-        FuriStatus done_status = furi_semaphore_acquire(req.done, furi_ms_to_ticks(wait_ms));
-        if(done_status != FuriStatusOk) {
-            expansion_worker_coproc_cancel(instance, &req);
-            done_status = furi_semaphore_acquire(req.done, 0);
-        }
-        if(done_status == FuriStatusOk) {
-            success = req.success;
-        }
-    }
-
-    furi_semaphore_free(req.done);
-    return success;
 }

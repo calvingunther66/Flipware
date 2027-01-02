@@ -197,7 +197,7 @@ static void test_empty_and_single(void) {
     subghz_history_remove_duplicates(history);
     assert(subghz_history_get_item(history) == 1);
     assert(subghz_history_get_hash_data(history, 0) == 0x11111111);
-    assert(subghz_history_get_protocol(history, 0) == &mock_proto_a);
+    assert(subghz_history_is_protocol(history, 0, &mock_proto_a));
 
     subghz_history_free(history);
     assert(g_live_flipper_formats == 0);
@@ -291,23 +291,23 @@ static void test_same_hash_different_protocol(void) {
     subghz_history_remove_duplicates(history);
     assert(subghz_history_get_item(history) == 4);
 
-    assert(subghz_history_get_protocol(history, 0) == &mock_proto_b);
+    assert(subghz_history_is_protocol(history, 0, &mock_proto_b));
     assert(subghz_history_get_hash_data(history, 0) == 0x00000000);
     subghz_history_get_text_item_menu(history, str, 0);
     assert(strcmp(furi_string_get_cstr(str), "B_zero_0") == 0);
 
-    assert(subghz_history_get_protocol(history, 1) == &mock_proto_a);
+    assert(subghz_history_is_protocol(history, 1, &mock_proto_a));
     assert(subghz_history_get_hash_data(history, 1) == 0xDEADBEEF);
     subghz_history_get_text_item_menu(history, str, 1);
     assert(strcmp(furi_string_get_cstr(str), "A_dead_0") == 0);
 
-    assert(subghz_history_get_protocol(history, 2) == &mock_proto_a);
+    assert(subghz_history_is_protocol(history, 2, &mock_proto_a));
     assert(subghz_history_get_hash_data(history, 2) == 0x00000000);
     assert(subghz_history_get_repeats(history, 2) == 1);
     subghz_history_get_text_item_menu(history, str, 2);
     assert(strcmp(furi_string_get_cstr(str), "A_zero_1") == 0);
 
-    assert(subghz_history_get_protocol(history, 3) == &mock_proto_b);
+    assert(subghz_history_is_protocol(history, 3, &mock_proto_b));
     assert(subghz_history_get_hash_data(history, 3) == 0xDEADBEEF);
     assert(subghz_history_get_repeats(history, 3) == 1);
     subghz_history_get_text_item_menu(history, str, 3);
@@ -378,7 +378,7 @@ static void test_benchmark(bool print_timing, bool low_heap_fallback) {
     for(uint16_t k = 0; k < unique_keys; k++) {
         assert(subghz_history_get_repeats(history, k) == rounds - 1);
         const SubGhzProtocol* expected_proto = (k & 1) ? &mock_proto_b : &mock_proto_a;
-        assert(subghz_history_get_protocol(history, k) == expected_proto);
+        assert(subghz_history_is_protocol(history, k, expected_proto));
         assert(subghz_history_get_hash_data(history, k) == 0x50000U + (k / 2));
     }
 

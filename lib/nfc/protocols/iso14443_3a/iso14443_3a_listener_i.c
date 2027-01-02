@@ -58,6 +58,15 @@ Iso14443_3aError iso14443_3a_listener_send_standard_frame(
 
     Iso14443_3aError ret = Iso14443_3aErrorNone;
     do {
+        size_t tx_bytes = bit_buffer_get_size_bytes(tx_buffer);
+        size_t max_bytes = bit_buffer_get_capacity_bytes(instance->tx_buffer);
+        if(max_bytes < ISO14443_CRC_SIZE || tx_bytes > max_bytes - ISO14443_CRC_SIZE) {
+            FURI_LOG_E(
+                TAG, "Tx buffer overflow: %zu + %zu > %zu", tx_bytes, ISO14443_CRC_SIZE, max_bytes);
+            ret = Iso14443_3aErrorBufferOverflow;
+            break;
+        }
+
         bit_buffer_copy(instance->tx_buffer, tx_buffer);
         iso14443_crc_append(Iso14443CrcTypeA, instance->tx_buffer);
 

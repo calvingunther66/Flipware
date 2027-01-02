@@ -427,12 +427,15 @@ test("exposes visible form labels, dot aria-current, contextual link names, pack
 
   betaUpdate.click();
   await until(
-    () => betaCard.querySelector('[data-action="cancel"]')?.textContent === "Cancel",
+    () => betaCard.querySelector('[data-action="cancel"]')?.textContent === "Queued · Cancel",
     "beta queued cancel button rendered",
   );
+  const betaQueuedBadge = betaCard.querySelector(".pack-badge-queued");
+  assert.ok(betaQueuedBadge, "queued pack card should render visible Queued badge");
+  assert.equal(betaQueuedBadge.textContent, "Queued");
   const betaQueued = betaCard.querySelector('[data-action="cancel"]');
   assert.equal(betaQueued.disabled, false);
-  assert.equal(betaQueued.textContent, "Cancel");
+  assert.equal(betaQueued.textContent, "Queued · Cancel");
   assert.equal(betaQueued.getAttribute("aria-label"), "Cancel queued Beta Pack");
 
   const bar = window.document.querySelector('[data-pack-id="alpha"] .bar');
@@ -2449,6 +2452,112 @@ test("per-item pack transfer error renders Retry and Dismiss buttons with action
   alphaCard.querySelector('[data-focus-key="pack:alpha:error:retry"]').click();
   await until(() => alphaCard.querySelector('[data-action="reflash"]'), "alpha installed on Retry");
   assert.equal(alphaCard.querySelector(".pack-error"), null);
+});
+
+test("/asset-packs/ connected without SD card keeps card layout with visible Insert SD card hint and usable Download ZIP", async () => {
+  const { window, $ } = await openPage({
+    flipperOpts: { sd: false },
+  });
+
+  await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 2, "catalog loaded");
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connected");
+
+  assert.equal($("proto-warning").hidden, false, "top warning banner should be visible");
+  assert.match($("proto-warning-text").textContent, /No SD card detected/i);
+
+  const cards = [...window.document.querySelectorAll(".pack-card")];
+  assert.equal(cards.length, 2);
+  for (const card of cards) {
+    const hint = card.querySelector(".catalog-action-hint");
+    assert.ok(hint, "card should display visible Insert SD card inline hint");
+    assert.equal(hint.textContent, "Insert SD card");
+
+    const installBtn = card.querySelector('[data-action="install"]');
+    assert.ok(installBtn, "disabled Install button should remain visible");
+    assert.equal(installBtn.disabled, true);
+    assert.equal(installBtn.getAttribute("title"), null, "no hover-only title attribute");
+
+    const downloadLink = card.querySelector("a.btn");
+    assert.ok(
+      downloadLink && downloadLink.getAttribute("href"),
+      "Download ZIP link remains usable",
+    );
+  }
+});
+
+test("/asset-packs/ #cancel-queue-btn keeps focus with aria-disabled/aria-busy while cancelling, blocks duplicate clicks, and transfers focus when hidden", async () => {
+  let releaseAbort = null;
+  let abortTriggered = false;
+  const { window, $ } = await openPage({
+    fetchHook: async (url, _cat, init = {}) => {
+      if (String(url).endsWith(".tar.gz")) {
+        return await new Promise((_resolve, reject) => {
+          const onAbort = () => {
+            abortTriggered = true;
+            releaseAbort = () =>
+              reject(Object.assign(new Error("Aborted"), { name: "AbortError" }));
+          };
+          if (init?.signal?.aborted) onAbort();
+          else init?.signal?.addEventListener("abort", onAbort, { once: true });
+        });
+      }
+      return null;
+    },
+  });
+  const doc = window.document;
+
+  await until(() => $("packs-grid").querySelectorAll(".pack-card").length === 2, "catalog loaded");
+  $("connect").click();
+  await until(() => $("connect-status").textContent === "Connected.", "connected");
+
+  // Enqueue alpha (active) and beta (queued) so #cancel-queue-btn is shown
+  doc.querySelector('[data-pack-id="alpha"] [data-action="install"]').click();
+  await until(
+    () => doc.querySelector('[data-pack-id="alpha"] [data-action="cancel"]'),
+    "alpha active",
+  );
+  doc.querySelector('[data-pack-id="beta"] [data-action="install"]').click();
+  const cancelQueueBtn = $("cancel-queue-btn");
+  await until(() => !cancelQueueBtn.hidden, "cancel-queue-btn visible");
+
+  // Focus and activate #cancel-queue-btn -> stays focused with aria-disabled="true" & aria-busy="true" while unwinding
+  cancelQueueBtn.focus();
+  assert.equal(doc.activeElement, cancelQueueBtn);
+  cancelQueueBtn.click();
+  await until(() => abortTriggered && releaseAbort !== null, "active pack abort triggered");
+
+  assert.equal(cancelQueueBtn.hidden, false, "#cancel-queue-btn stays visible while cancelling");
+  assert.equal(cancelQueueBtn.textContent, "Cancelling…");
+  assert.equal(cancelQueueBtn.disabled, false);
+  assert.equal(cancelQueueBtn.getAttribute("aria-disabled"), "true");
+  assert.equal(cancelQueueBtn.getAttribute("aria-busy"), "true");
+  assert.equal(
+    doc.activeElement,
+    cancelQueueBtn,
+    "focus stays on #cancel-queue-btn while cancelling instead of dropping to document.body",
+  );
+
+  // Duplicate click while cancelling must be ignored
+  const livePolite = doc.getElementById("a11y-live-polite");
+  const prevAnnouncement = livePolite?.textContent || "";
+  cancelQueueBtn.click();
+  assert.equal(cancelQueueBtn.getAttribute("aria-disabled"), "true");
+  assert.equal(cancelQueueBtn.getAttribute("aria-busy"), "true");
+  assert.equal(livePolite?.textContent || "", prevAnnouncement);
+
+  // Release abort unwinding -> button hides and transfers focus to active filter button or #pack-search
+  releaseAbort();
+  await until(() => cancelQueueBtn.hidden, "cancel-queue-btn hidden after queue drains");
+  assert.equal(cancelQueueBtn.getAttribute("aria-disabled"), null);
+  assert.equal(cancelQueueBtn.getAttribute("aria-busy"), null);
+  const expectedFallback = doc.querySelector(".filter-btn.active") || $("pack-search");
+  assert.equal(
+    doc.activeElement,
+    expectedFallback,
+    "focus moves to active filter button or #pack-search when #cancel-queue-btn hides",
+  );
+  assert.notEqual(doc.activeElement, doc.body);
 });
 
 test("cached card patching uses O(1) cardCache lookup and preserves unchanged .pack-footer nodes across renderCards({ patchMounted: true })", async () => {

@@ -4,34 +4,34 @@
 
 // Protocol names are the strings of the *_NAME macros in plugins/<bundle>/*.h.
 static const char* const remotes1_names[] = {
-    "GateTX",
+    "Princeton",
+    "Holtek",
     "Nice FLO",
     "CAME",
-    "CAME TWEE",
-    "Nero Sketch",
-    "iDo 117/111",
-    "Hormann HSM",
-    "Nero Radio",
+    "GateTX",
+    "SMC5326",
+    "Intertechno_V3",
+    "Dooya",
 };
 static const char* const remotes2_names[] = {
-    "Princeton",
-    "Linear",
-    "MegaCode",
-    "Holtek",
-    "Cham_Code",
-    "Power Smart",
+    "CAME TWEE",
+    "Nero Sketch",
+    "Nero Radio",
+    "iDo 117/111",
+    "Hormann HSM",
     "BETT",
     "Doitrand",
+    "Power Smart",
+    "Clemsa",
 };
 static const char* const remotes3_names[] = {
     "Honeywell Sec",
     "Honeywell",
-    "Magellan",
-    "Intertechno_V3",
-    "Clemsa",
-    "SMC5326",
+    "Linear",
     "LinearDelta3",
-    "Dooya",
+    "MegaCode",
+    "Cham_Code",
+    "Allstar Firefly",
 };
 static const char* const ht12x_names[] = {"Holtek_HT12X"};
 static const char* const remotes4_names[] = {
@@ -45,6 +45,7 @@ static const char* const remotes4_names[] = {
     "Revers_RB2",
 };
 static const char* const remotes5_names[] = {
+    "Magellan",
     "Feron",
     "Roger",
     "Elplast",
@@ -53,7 +54,6 @@ static const char* const remotes5_names[] = {
     "KeyFinder",
     "KeyFinder2",
     "Nord ICE",
-    "Allstar Firefly",
 };
 static const char* const ansonic_names[] = {"Ansonic"};
 static const char* const ws1_names[] = {
@@ -92,10 +92,8 @@ static const char* const pager_names[] = {"POCSAG"};
 static const char* const x10_names[] = {"X10"};
 static const char* const bisecur_names[] = {"Hormann BiSecur"};
 
-// Order is the order bundles are added to the registry, and so the order decoders see pulses:
-// everyday remote bundles come before weather stations so core remotes load first if heap gets
-// tight; Honeywell Sec precedes Honeywell, and weather part 1 precedes part 2 (Bresser 3CH before
-// LaCrosse).
+// Order is the order bundles are added to the registry, and so the order decoders see pulses: Honeywell
+// Sec precedes Honeywell, and weather part 1 precedes part 2 (Bresser 3CH before LaCrosse).
 const SubGhzPluginBundle subghz_plugin_bundles[] = {
     {"remotes1",
      "subghz_plugin_remotes1.fal",

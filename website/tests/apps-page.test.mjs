@@ -437,8 +437,11 @@ test("/apps/ connect() sends exactly 2 RPCs before scanInstalledApps", async (t)
       return m.content;
     });
 
-  const firstScanIdx = rpcs.findIndex((r) => r.startsWith(`storageListRequest(${APPS_DIR}/`));
-  assert.ok(firstScanIdx >= 0, "expected scanInstalledApps to list app category folders");
+  const firstScanIdx = rpcs.findIndex(
+    (r) =>
+      r === `storageListRequest(${APPS_DIR})` || r.startsWith(`storageListRequest(${APPS_DIR}/`),
+  );
+  assert.ok(firstScanIdx >= 0, "expected scanInstalledApps to list /ext/apps");
   assert.deepEqual(rpcs.slice(0, firstScanIdx), [
     "systemDeviceInfoRequest",
     "storageInfoRequest(/ext)",
@@ -864,9 +867,9 @@ test("/apps/ disconnecting mid-install cancels pending animation frame cleanly",
 
   assert.equal(pendingFrames.size, 0, "pending animation frame should be cancelled on disconnect");
   assert.ok(cancelledFrames.length >= 1, "cancelAnimationFrame should have been invoked");
-  const btn = document.querySelector('[data-app-id="nfc_magic"] .app-install-btn');
-  assert.equal(btn.textContent, "Install to SD");
-  assert.equal(btn.getAttribute("aria-label"), "Install to SD: NFC Magic");
+  const btn = document.querySelector('[data-app-id="nfc_magic"] [data-action="connect"]');
+  assert.equal(btn.textContent, "Connect");
+  assert.equal(btn.getAttribute("aria-label"), "Connect for NFC Magic");
 
   // Release the in-flight fetch so the aborted job settles before globalThis.document is torn down
   releaseBinary();
@@ -968,9 +971,11 @@ test("/apps/ detects outdated .fap binaries, filters by Installed/Updates, and u
     document.body,
     "focus must not fall to document.body after row removal",
   );
-  assert.match(
-    document.getElementById("a11y-announce-polite").textContent,
-    /NFC Magic uninstalled/i,
+  // The announcer clears its region first and writes a moment after the row is gone
+  await until(
+    () =>
+      /NFC Magic uninstalled/i.test(document.getElementById("a11y-announce-polite").textContent),
+    "uninstall announced",
   );
 
   // Switch back to All -> NFC Magic shows Install to SD
@@ -1159,7 +1164,8 @@ test("/apps/ falls back to GitHub Releases API when /api/apps fails and shows di
 
   const status = document.getElementById("catalog-status");
   assert.match(status.textContent, /flpw-004/);
-  assert.match(status.textContent, /Worker proxy/i);
+  assert.doesNotMatch(status.textContent, /\/api\/apps|worker proxy/i);
+  assert.match(status.textContent, /Download \.fap/);
   assert.ok(status.classList.contains("warn"));
 
   const downloads = [...document.querySelectorAll(".app-download")];
@@ -1176,10 +1182,14 @@ test("/apps/ falls back to GitHub Releases API when /api/apps fails and shows di
     /flipper-z-f7-sdk-flpw-004\.zip/,
   );
 
-  // Install buttons are disabled in fallback mode with explanatory title
+  // Install buttons are disabled in fallback mode with visible plain-language hint and no hover-only title
   const installBtn = document.querySelector('[data-action="install"]');
   assert.equal(installBtn.disabled, true);
-  assert.match(installBtn.title, /Worker proxy/i);
+  assert.equal(installBtn.getAttribute("title"), null);
+  const hint = document.querySelector(".app-row .catalog-action-hint");
+  assert.ok(hint, "fallback card should display visible plain-language download guidance");
+  assert.match(hint.textContent, /Download \.fap/);
+  assert.doesNotMatch(hint.textContent, /\/api\/apps|worker proxy/i);
 });
 
 test("/apps/ announces queued, throttled progress, and completion via polite live region without stealing focus", async (t) => {
@@ -1752,10 +1762,10 @@ test("/apps/ renderApps preserves focus by data-focus-key and row/toolbar fallba
   // Verify deterministic data-focus-key attributes on initial row controls
   const dlLink = document.querySelector('[data-app-id="nfc_magic"] .app-download');
   const detailBtn = document.querySelector('[data-app-id="nfc_magic"] .app-detail-trigger');
-  const installBtn = document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]');
+  const connectBtn = document.querySelector('[data-app-id="nfc_magic"] [data-action="connect"]');
   assert.equal(dlLink.dataset.focusKey, "app:nfc_magic:download");
   assert.equal(detailBtn.dataset.focusKey, "app:nfc_magic:detail");
-  assert.equal(installBtn.dataset.focusKey, "app:nfc_magic:install");
+  assert.equal(connectBtn.dataset.focusKey, "app:nfc_magic:connect");
 
   // 1. Focus inside #app-list while connecting -> restores exact matching key
   dlLink.focus();
@@ -2101,10 +2111,13 @@ test("/apps/ uninstall on outdated app targets Uninstall without mutating Update
   );
   await until(() => polite.textContent === "NFC Magic queued for uninstall", "announcement");
   assert.equal(polite.textContent, "NFC Magic queued for uninstall");
+  const queuedBadge = document.querySelector('[data-app-id="nfc_magic"] .app-badge-queued');
+  assert.ok(queuedBadge, "queued uninstall should render visible Queued badge");
+  assert.equal(queuedBadge.textContent, "Queued");
   const queuedNfcBtn = document.querySelector('[data-app-id="nfc_magic"] [data-action="cancel"]');
-  assert.ok(queuedNfcBtn, "queued uninstall should render enabled Cancel button");
+  assert.ok(queuedNfcBtn, "queued uninstall should render enabled Queued · Cancel button");
   assert.equal(queuedNfcBtn.disabled, false);
-  assert.equal(queuedNfcBtn.textContent, "Cancel");
+  assert.equal(queuedNfcBtn.textContent, "Queued · Cancel");
   assert.equal(queuedNfcBtn.getAttribute("aria-label"), "Cancel queued NFC Magic");
 
   releaseSubDelete();
@@ -2193,8 +2206,8 @@ test("/apps/ disconnecting mid-uninstall cancels pending animation frame and cle
     "pending uninstall animation frame must be cancelled on disconnect",
   );
   assert.ok(cancelledFrames.length >= 1, "cancelAnimationFrame must be called on disconnect");
-  const rebuiltBtn = document.querySelector('[data-app-id="nfc_magic"] .app-install-btn');
-  assert.equal(rebuiltBtn.textContent, "Install to SD");
+  const rebuiltBtn = document.querySelector('[data-app-id="nfc_magic"] [data-action="connect"]');
+  assert.equal(rebuiltBtn.textContent, "Connect");
   assert.equal(
     rebuiltBtn.getAttribute("aria-busy"),
     null,
@@ -2311,23 +2324,23 @@ test("/apps/ sets app-specific aria-label on rendered, patched, and modal Instal
     },
   });
 
-  // 1. Rendered catalog rows (disconnected / disabled) expose Install to SD: <appName>
-  const initialButtons = [...document.querySelectorAll(".app-install-btn")];
+  // 1. Rendered catalog rows (disconnected) expose actionable Connect buttons
+  const initialButtons = [...document.querySelectorAll('[data-action="connect"]')];
   assert.deepEqual(
     initialButtons.map((b) => [b.textContent, b.getAttribute("aria-label"), b.disabled]),
     [
-      ["Install to SD", "Install to SD: Sub-GHz Remote", true],
-      ["Install to SD", "Install to SD: NFC Magic", true],
-      ["Install to SD", "Install to SD: UART Terminal", true],
+      ["Connect", "Connect for Sub-GHz Remote", false],
+      ["Connect", "Connect for NFC Magic", false],
+      ["Connect", "Connect for UART Terminal", false],
     ],
   );
 
-  // 2. Detail modal Install to SD button exposes the same aria-label
+  // 2. Detail modal Connect button exposes the same aria-label while disconnected
   document.querySelector('[data-app-id="nfc_magic"] .app-detail-trigger').click();
-  const modalInstallBtn = document.querySelector("#app-detail-actions .app-install-btn");
-  assert.ok(modalInstallBtn, "detail modal should render Install to SD button");
-  assert.equal(modalInstallBtn.textContent, "Install to SD");
-  assert.equal(modalInstallBtn.getAttribute("aria-label"), "Install to SD: NFC Magic");
+  const modalConnectBtn = document.querySelector('#app-detail-actions [data-action="connect"]');
+  assert.ok(modalConnectBtn, "detail modal should render Connect button while disconnected");
+  assert.equal(modalConnectBtn.textContent, "Connect");
+  assert.equal(modalConnectBtn.getAttribute("aria-label"), "Connect for NFC Magic");
 
   // 3. Connect and uninstall Sub-GHz Remote -> patchAppRow rebuilds Install to SD with aria-label
   document.getElementById("connect").click();
@@ -2335,6 +2348,11 @@ test("/apps/ sets app-specific aria-label on rendered, patched, and modal Instal
     () => document.getElementById("device-summary").textContent.includes("Connected:"),
     "connected",
   );
+
+  const modalInstallBtn = document.querySelector("#app-detail-actions .app-install-btn");
+  assert.ok(modalInstallBtn, "detail modal should render Install to SD button once connected");
+  assert.equal(modalInstallBtn.textContent, "Install to SD");
+  assert.equal(modalInstallBtn.getAttribute("aria-label"), "Install to SD: NFC Magic");
 
   const nfcConnectedBtn = document.querySelector('[data-app-id="nfc_magic"] .app-install-btn');
   assert.equal(nfcConnectedBtn.disabled, false);
@@ -2370,8 +2388,19 @@ test("/apps/ omits aria-label on Install to SD button when app name, id, and fil
     },
   });
 
+  const connectBtn = document.querySelector('[data-action="connect"]');
+  assert.ok(connectBtn, "connect button should render for disconnected nameless entry");
+  assert.equal(connectBtn.textContent, "Connect");
+  assert.equal(connectBtn.getAttribute("aria-label"), null);
+
+  document.getElementById("connect").click();
+  await until(
+    () => document.getElementById("device-summary").textContent.includes("Connected:"),
+    "connected",
+  );
+
   const btn = document.querySelector(".app-install-btn");
-  assert.ok(btn, "install button should render for nameless entry");
+  assert.ok(btn, "install button should render for nameless entry once connected");
   assert.equal(btn.textContent, "Install to SD");
   assert.equal(btn.getAttribute("aria-label"), null);
 });
@@ -2805,9 +2834,12 @@ test("/apps/ detail modal preserves focus across action rebuilds during install 
   assert.equal(
     queuedCancelBtn?.disabled,
     false,
-    "modal queued app should show enabled Cancel button",
+    "modal queued app should show enabled Queued · Cancel button",
   );
-  assert.equal(queuedCancelBtn?.textContent, "Cancel");
+  assert.equal(queuedCancelBtn?.textContent, "Queued · Cancel");
+  const modalQueuedBadge = document.querySelector(".app-detail-title-row .app-badge-queued");
+  assert.ok(modalQueuedBadge, "detail modal should display Queued badge in sync with row");
+  assert.equal(modalQueuedBadge.textContent, "Queued");
   assert.equal(
     document.activeElement,
     queuedCancelBtn,
@@ -3040,7 +3072,8 @@ test("/apps/ reuses cached .app-row DOM nodes across filter, sort, search, conne
   assert.equal(document.querySelector('[data-app-id="nfc_magic"]'), nfcRow);
   assert.equal(document.querySelector('[data-app-id="subghz_remote"]'), subRow);
   assert.equal(document.querySelector('[data-app-id="uart_terminal"]'), uartRow);
-  assert.equal(nfcRow.querySelector('[data-action="install"]')?.disabled, true);
+  assert.equal(nfcRow.querySelector('[data-action="connect"]')?.disabled, false);
+  assert.equal(nfcRow.querySelector('[data-action="connect"]')?.textContent, "Connect");
 });
 
 test("/apps/ debounces #app-search input, cancels pending timer on immediate filter/sort, preserves focus, and keeps 300ms polite announcement delay", async (t) => {
@@ -4645,4 +4678,404 @@ test("/apps/ closing live screen modal after background detail modal re-render r
     null,
   );
   assert.notEqual(document.activeElement, document.body);
+});
+
+test("/apps/ disconnected card Connect button triggers serial picker, updates aria-disabled while connecting, and connects", async (t) => {
+  let releaseOpen;
+  const openGate = new Promise((resolve) => {
+    releaseOpen = resolve;
+  });
+  let requestPortCalls = 0;
+  const { document, flipper } = await openPage(t, {
+    requestPortImpl: async () => {
+      requestPortCalls++;
+      const port = fakePort(flipper);
+      const origOpen = port.open.bind(port);
+      port.open = async (...args) => {
+        await openGate;
+        return origOpen(...args);
+      };
+      return port;
+    },
+  });
+
+  const nfcConnect = document.querySelector('[data-app-id="nfc_magic"] [data-action="connect"]');
+  assert.ok(nfcConnect, "disconnected app card should render Connect button");
+  assert.equal(nfcConnect.textContent, "Connect");
+  assert.equal(nfcConnect.disabled, false);
+  assert.equal(nfcConnect.getAttribute("title"), null);
+
+  nfcConnect.focus();
+  nfcConnect.click();
+  await until(() => nfcConnect.textContent === "Connecting…", "card connect enters Connecting…");
+  assert.equal(requestPortCalls, 1);
+  assert.equal(nfcConnect.disabled, false, "stays enabled to preserve focus");
+  assert.equal(nfcConnect.getAttribute("aria-disabled"), "true");
+  assert.equal(document.activeElement, nfcConnect);
+
+  releaseOpen();
+  await until(
+    () => document.getElementById("device-summary").textContent.includes("Connected:"),
+    "connected via card Connect button",
+  );
+  const installBtn = document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]');
+  assert.ok(installBtn && !installBtn.disabled, "card transitions to enabled Install to SD");
+});
+
+test("/apps/ connected without SD card renders visible Insert SD card inline hint without hover-only title and keeps Download .fap usable", async (t) => {
+  const { document } = await openPage(t, {
+    flipperOpts: {
+      sd: false,
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(
+    () => document.getElementById("device-summary").textContent.includes("No SD card"),
+    "connected without SD card",
+  );
+
+  assert.equal(document.getElementById("api-warning").hidden, false);
+  assert.match(document.getElementById("api-warning-text").textContent, /No SD card detected/i);
+
+  const rows = [...document.querySelectorAll(".app-row")];
+  assert.equal(rows.length, 3);
+  for (const row of rows) {
+    const hint = row.querySelector(".catalog-action-hint");
+    assert.ok(hint, "row should display visible Insert SD card hint");
+    assert.equal(hint.textContent, "Insert SD card");
+
+    const installBtn = row.querySelector('[data-action="install"]');
+    assert.ok(installBtn);
+    assert.equal(installBtn.disabled, true);
+    assert.equal(installBtn.getAttribute("title"), null, "no hover-only title attribute");
+
+    const dl = row.querySelector(".app-download");
+    assert.ok(dl && dl.getAttribute("href"), "Download .fap link remains usable");
+  }
+});
+
+test("/apps/ scans /ext/apps subdirectories, lists unlisted apps under Installed with Unlisted badge, and supports category counts, search, launch, and uninstall", async (t) => {
+  const staleSubBytes = enc.encode("\x7fELF-old-subghz");
+  const customToolBytes = enc.encode("\x7fELF-custom-tool-v1");
+  const customSubfolderBytes = enc.encode("\x7fELF-custom-folder-app");
+  const { window, document, flipper } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/Sub-GHz`);
+      f.dirs.add(`${APPS_DIR}/Tools`);
+      f.dirs.add(`${APPS_DIR}/MomentumExtras`);
+      f.dirs.add("/ext/apps_data");
+      f.dirs.add("/ext/apps_data/my_custom_tool");
+      f.files.set(`${APPS_DIR}/Sub-GHz/subghz_remote.fap`, staleSubBytes);
+      f.files.set(`${APPS_DIR}/Tools/my_custom_tool.fap`, customToolBytes);
+      f.files.set(`${APPS_DIR}/MomentumExtras/old_mntm.fap`, customSubfolderBytes);
+      f.files.set("/ext/apps_data/my_custom_tool/config.txt", enc.encode("preserve-me"));
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(
+    () => document.getElementById("device-summary").textContent.includes("Connected:"),
+    "connected",
+  );
+
+  // Installed count includes 1 catalog app + 2 unlisted apps; Updates & Update all stay scoped to catalog (1)
+  assert.equal(
+    document.querySelector('.status-filter-btn[data-status="all"]').textContent,
+    "All (3)",
+  );
+  assert.equal(
+    document.querySelector('.status-filter-btn[data-status="installed"]').textContent,
+    "Installed (3)",
+  );
+  assert.equal(
+    document.querySelector('.status-filter-btn[data-status="updates"]').textContent,
+    "Updates (1)",
+  );
+  assert.equal(document.getElementById("update-all-btn").hidden, false);
+  assert.equal(document.getElementById("update-all-btn").textContent, "Update all (1)");
+
+  // Switch to Installed filter
+  document.querySelector('.status-filter-btn[data-status="installed"]').click();
+  const installedIds = [...document.querySelectorAll(".app-row")].map((r) => r.dataset.appId);
+  assert.ok(installedIds.includes("subghz_remote"));
+  assert.ok(installedIds.includes("unlisted:Tools/my_custom_tool.fap"));
+  assert.ok(installedIds.includes("unlisted:MomentumExtras/old_mntm.fap"));
+
+  // Category counts in Installed include unlisted apps (All=3, Sub-GHz=1, Tools=1)
+  assert.equal(
+    document.querySelector('.category-btn[data-category="All"] .category-count').textContent,
+    "3",
+  );
+  assert.equal(
+    document.querySelector('.category-btn[data-category="Tools"] .category-count').textContent,
+    "1",
+  );
+
+  // Unlisted row shows Unlisted badge, SD path, Open on Flipper, Uninstall, and NO Download/Update/detail trigger
+  const unlistedRow = document.querySelector('[data-app-id="unlisted:Tools/my_custom_tool.fap"]');
+  assert.equal(unlistedRow.querySelector(".app-badge-unlisted")?.textContent, "Unlisted");
+  assert.match(unlistedRow.textContent, /\/ext\/apps\/Tools\/my_custom_tool\.fap/);
+  assert.equal(unlistedRow.querySelector(".app-download"), null);
+  assert.equal(unlistedRow.querySelector(".app-detail-trigger"), null);
+  assert.equal(unlistedRow.querySelector('[data-action="update"]'), null);
+  assert.ok(unlistedRow.querySelector('[data-action="open"]'));
+  assert.ok(unlistedRow.querySelector('[data-action="uninstall"]'));
+
+  // Search matches custom subfolder name and launches unlisted app over RPC
+  const search = document.getElementById("app-search");
+  search.value = "MomentumExtras";
+  search.dispatchEvent(new window.Event("input", { bubbles: true }));
+  await until(
+    () =>
+      document.querySelectorAll(".app-row").length === 1 &&
+      document.querySelector('[data-app-id="unlisted:MomentumExtras/old_mntm.fap"]'),
+    "search filtered to custom subfolder unlisted app",
+  );
+  document
+    .querySelector('[data-app-id="unlisted:MomentumExtras/old_mntm.fap"] [data-action="open"]')
+    .click();
+  await until(
+    () => flipper.startedApps.some((a) => a.name === `${APPS_DIR}/MomentumExtras/old_mntm.fap`),
+    "unlisted app launched via RPC",
+  );
+  // Close live screen modal if auto-opened
+  const liveClose = document.querySelector("#live-screen-dialog .live-modal-close");
+  if (liveClose) liveClose.click();
+
+  // Clear search and uninstall unlisted app -> confirm dialog, removes only .fap, keeps /ext/apps_data/
+  search.value = "";
+  search.dispatchEvent(new window.Event("input", { bubbles: true }));
+  await until(() => document.querySelectorAll(".app-row").length === 3, "all 3 installed restored");
+
+  const uninstallBtn = document.querySelector(
+    '[data-app-id="unlisted:Tools/my_custom_tool.fap"] [data-action="uninstall"]',
+  );
+  uninstallBtn.focus();
+  uninstallBtn.click();
+  document.getElementById("confirm-ok").click();
+  await until(
+    () => !document.querySelector('[data-app-id="unlisted:Tools/my_custom_tool.fap"]'),
+    "unlisted app removed after uninstall",
+  );
+
+  assert.equal(flipper.files.has(`${APPS_DIR}/Tools/my_custom_tool.fap`), false);
+  assert.equal(
+    flipper.files.has("/ext/apps_data/my_custom_tool/config.txt"),
+    true,
+    "/ext/apps_data/ must remain untouched when uninstalling an unlisted app",
+  );
+  assert.equal(
+    document.querySelector('.status-filter-btn[data-status="installed"]').textContent,
+    "Installed (2)",
+  );
+  assert.equal(
+    document.querySelector('.category-btn[data-category="Tools"] .category-count').textContent,
+    "0",
+  );
+  assert.notEqual(document.activeElement, document.body);
+});
+
+test("/apps/ works offline when /api/apps and GitHub Releases both fail, showing Installed apps with launch and uninstall", async (t) => {
+  const { document, flipper } = await openPage(t, {
+    waitForApps: false,
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/Tools`);
+      f.dirs.add("/ext/apps_data");
+      f.dirs.add("/ext/apps_data/offline_tool");
+      f.files.set(`${APPS_DIR}/Tools/offline_tool.fap`, enc.encode("\x7fELF-offline-tool"));
+      f.files.set("/ext/apps_data/offline_tool/data.bin", enc.encode("keep"));
+    },
+    fetchOverride: async () => new Response("{}", { status: 503 }),
+  });
+
+  await until(
+    () => document.getElementById("catalog-status").classList.contains("bad"),
+    "catalog failure rendered",
+  );
+
+  // Connect Flipper while offline -> status bar appears, Installed auto-selected, unlisted app renders
+  document.getElementById("connect").click();
+  await until(
+    () =>
+      document.getElementById("device-summary").textContent.includes("Connected:") &&
+      document.querySelectorAll(".app-row").length === 1,
+    "offline installed app rendered",
+  );
+
+  assert.equal(document.getElementById("apps-status-bar").hidden, false);
+  assert.equal(
+    document.querySelector('.status-filter-btn[data-status="installed"]').textContent,
+    "Installed (1)",
+  );
+  assert.equal(
+    document
+      .querySelector('.status-filter-btn[data-status="installed"]')
+      .getAttribute("aria-pressed"),
+    "true",
+  );
+  assert.equal(document.getElementById("update-all-btn").hidden, true);
+  assert.match(document.getElementById("catalog-status").textContent, /unavailable/i);
+
+  const row = document.querySelector('[data-app-id="unlisted:Tools/offline_tool.fap"]');
+  assert.ok(row);
+  assert.equal(row.querySelector(".app-badge-unlisted")?.textContent, "Unlisted");
+  assert.equal(row.querySelector(".app-download"), null);
+
+  // Launch works offline
+  row.querySelector('[data-action="open"]').click();
+  await until(
+    () =>
+      flipper.startedApps.some((a) => a.name === `${APPS_DIR}/Tools/offline_tool.fap`) &&
+      !row.querySelector('[data-action="uninstall"]').disabled,
+    "offline app launched",
+  );
+  const liveClose = document.querySelector("#live-screen-dialog .live-modal-close");
+  if (liveClose) liveClose.click();
+
+  // Uninstall works offline and updates empty-state message
+  row.querySelector('[data-action="uninstall"]').click();
+  document.getElementById("confirm-ok").click();
+  await until(() => document.querySelectorAll(".app-row").length === 0, "offline app uninstalled");
+  assert.equal(flipper.files.has(`${APPS_DIR}/Tools/offline_tool.fap`), false);
+  assert.equal(flipper.files.has("/ext/apps_data/offline_tool/data.bin"), true);
+  assert.equal(
+    document.querySelector('.status-filter-btn[data-status="installed"]').textContent,
+    "Installed (0)",
+  );
+  assert.match(document.getElementById("catalog-status").textContent, /No apps are installed/i);
+});
+
+test("/apps/ scans /ext/apps and renders Installed apps in GitHub catalog fallback mode while keeping USB install disabled", async (t) => {
+  const { document, flipper } = await openPage(t, {
+    waitForApps: false,
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f) => {
+      f.dirs.add(APPS_DIR);
+      f.dirs.add(`${APPS_DIR}/Sub-GHz`);
+      f.dirs.add(`${APPS_DIR}/Custom`);
+      f.files.set(`${APPS_DIR}/Sub-GHz/subghz_remote.fap`, enc.encode("\x7fELF-subghz"));
+      f.files.set(`${APPS_DIR}/Custom/sideloaded.fap`, enc.encode("\x7fELF-sideloaded"));
+    },
+    fetchOverride: async (url) => {
+      const s = String(url);
+      if (s === "/api/apps") return Response.json({ error: "unavailable" }, { status: 502 });
+      if (s.startsWith("https://api.github.com/repos/calvingunther66/flipware/releases")) {
+        return Response.json([
+          {
+            tag_name: "flpw-004",
+            draft: false,
+            assets: [
+              {
+                name: "subghz_remote.fap",
+                size: 42000,
+                browser_download_url:
+                  "https://github.com/calvingunther66/flipware/releases/download/flpw-004/subghz_remote.fap",
+              },
+              {
+                name: "nfc_magic.fap",
+                size: 68000,
+                browser_download_url:
+                  "https://github.com/calvingunther66/flipware/releases/download/flpw-004/nfc_magic.fap",
+              },
+            ],
+          },
+        ]);
+      }
+      return new Response("not found", { status: 404 });
+    },
+  });
+
+  await until(() => document.querySelectorAll(".app-row").length === 2, "fallback apps rendered");
+
+  document.getElementById("connect").click();
+  await until(
+    () =>
+      document.getElementById("device-summary").textContent.includes("Connected:") &&
+      document.getElementById("apps-status-bar").hidden === false,
+    "connected in fallback mode",
+  );
+
+  // Uninstalled fallback catalog app keeps USB Install to SD disabled with plain-language hint
+  const nfcInstallBtn = document.querySelector('[data-app-id="nfc_magic"] [data-action="install"]');
+  assert.ok(nfcInstallBtn);
+  assert.equal(nfcInstallBtn.disabled, true);
+  assert.equal(nfcInstallBtn.getAttribute("title"), null);
+  const nfcHint = document.querySelector('[data-app-id="nfc_magic"] .catalog-action-hint');
+  assert.ok(nfcHint);
+  assert.match(nfcHint.textContent, /Download \.fap/);
+  assert.doesNotMatch(nfcHint.textContent, /\/api\/apps|Worker proxy/i);
+
+  // Status bar shows Installed (2): 1 matched fallback app + 1 unlisted app; Update all stays hidden
+  assert.equal(
+    document.querySelector('.status-filter-btn[data-status="installed"]').textContent,
+    "Installed (2)",
+  );
+  assert.equal(document.getElementById("update-all-btn").hidden, true);
+
+  // Switch to Installed filter -> both apps appear with Open on Flipper and Uninstall
+  document.querySelector('.status-filter-btn[data-status="installed"]').click();
+  const rows = [...document.querySelectorAll(".app-row")];
+  assert.equal(rows.length, 2);
+  const customRow = document.querySelector('[data-app-id="unlisted:Custom/sideloaded.fap"]');
+  assert.equal(customRow.querySelector(".app-badge-unlisted")?.textContent, "Unlisted");
+  assert.ok(customRow.querySelector('[data-action="open"]'));
+  assert.ok(customRow.querySelector('[data-action="uninstall"]'));
+
+  // Launch works in fallback mode
+  customRow.querySelector('[data-action="open"]').click();
+  await until(
+    () => flipper.startedApps.some((a) => a.name === `${APPS_DIR}/Custom/sideloaded.fap`),
+    "unlisted app launched in fallback mode",
+  );
+});
+
+test("/apps/ shows updated Installed empty-state text when SD card has no catalog or unlisted apps", async (t) => {
+  const { document } = await openPage(t, {
+    flipperOpts: {
+      firmwareOrigin: "Flipware",
+      firmwareVersion: "flpw-003",
+      firmwareApiMajor: "88",
+      firmwareApiMinor: "3",
+    },
+    seedFlipper: (f) => {
+      f.dirs.add(APPS_DIR);
+    },
+  });
+
+  document.getElementById("connect").click();
+  await until(
+    () => document.getElementById("device-summary").textContent.includes("Connected:"),
+    "connected",
+  );
+
+  document.querySelector('.status-filter-btn[data-status="installed"]').click();
+  assert.equal(document.querySelectorAll(".app-row").length, 0);
+  assert.equal(
+    document.getElementById("catalog-status").textContent,
+    "No apps are installed on this Flipper's SD card yet.",
+  );
 });

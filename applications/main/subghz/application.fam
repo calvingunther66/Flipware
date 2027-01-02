@@ -1,3 +1,8 @@
+# Apps are built with -mlong-calls, which costs a literal and an indirect jump per call. The ELF
+# loader can also patch plain BL calls (through a trampoline when the target is far away), so
+# the app and its protocol plugins use those: about 9 KB less RAM for the app alone.
+SUBGHZ_SHORT_CALLS = ["-mno-long-calls"]
+
 App(
     appid="subghz",
     name="Sub-GHz",
@@ -20,6 +25,7 @@ App(
         "!subghz_txrx_create_protocol_key.c",
         "!subghz_scene_set_button.c",
         "!subghz_scene_set_counter.c",
+        "!subghz_scene_set_freq.c",
         "!subghz_scene_set_key.c",
         "!subghz_scene_set_seed.c",
         "!subghz_scene_set_serial.c",
@@ -33,6 +39,7 @@ App(
     fap_libs=["assets", "hwdrivers"],
     fap_icon="icon.png",
     fap_category="Sub-GHz",
+    cflags=SUBGHZ_SHORT_CALLS,
     # sdk_headers=["subghz_fap.h"],
 )
 
@@ -65,6 +72,7 @@ App(
         "scenes/subghz_scene.c",
         "scenes/subghz_scene_set_button.c",
         "scenes/subghz_scene_set_counter.c",
+        "scenes/subghz_scene_set_freq.c",
         "scenes/subghz_scene_set_key.c",
         "scenes/subghz_scene_set_seed.c",
         "scenes/subghz_scene_set_serial.c",
@@ -117,6 +125,7 @@ App(
     requires=["subghz"],
     sources=["plugins/remotes1/*.c"],
     fal_embedded=True,
+    cflags=SUBGHZ_SHORT_CALLS,
 )
 
 App(
@@ -127,6 +136,7 @@ App(
     requires=["subghz"],
     sources=["plugins/remotes2/*.c"],
     fal_embedded=True,
+    cflags=SUBGHZ_SHORT_CALLS,
 )
 
 App(
@@ -137,6 +147,7 @@ App(
     requires=["subghz"],
     sources=["plugins/remotes3/*.c"],
     fal_embedded=True,
+    cflags=SUBGHZ_SHORT_CALLS,
 )
 
 App(
@@ -147,6 +158,7 @@ App(
     requires=["subghz"],
     sources=["plugins/ht12x/*.c"],
     fal_embedded=True,
+    cflags=SUBGHZ_SHORT_CALLS,
 )
 
 App(
@@ -157,6 +169,7 @@ App(
     requires=["subghz"],
     sources=["plugins/remotes4/*.c"],
     fal_embedded=True,
+    cflags=SUBGHZ_SHORT_CALLS,
 )
 
 App(
@@ -167,6 +180,7 @@ App(
     requires=["subghz"],
     sources=["plugins/remotes5/*.c"],
     fal_embedded=True,
+    cflags=SUBGHZ_SHORT_CALLS,
 )
 
 App(
@@ -177,6 +191,7 @@ App(
     requires=["subghz"],
     sources=["plugins/ansonic/*.c"],
     fal_embedded=True,
+    cflags=SUBGHZ_SHORT_CALLS,
 )
 
 App(
@@ -187,6 +202,7 @@ App(
     requires=["subghz"],
     sources=["plugins/ws1/*.c", "plugins/ws_common/*.c"],
     fal_embedded=True,
+    cflags=SUBGHZ_SHORT_CALLS,
 )
 
 App(
@@ -197,6 +213,7 @@ App(
     requires=["subghz"],
     sources=["plugins/ws2/*.c", "plugins/ws_common/*.c"],
     fal_embedded=True,
+    cflags=SUBGHZ_SHORT_CALLS,
 )
 
 App(
@@ -207,6 +224,7 @@ App(
     requires=["subghz"],
     sources=["plugins/ws3/*.c", "plugins/ws_common/*.c"],
     fal_embedded=True,
+    cflags=SUBGHZ_SHORT_CALLS,
 )
 
 App(
@@ -217,6 +235,7 @@ App(
     requires=["subghz"],
     sources=["plugins/tpms/*.c"],
     fal_embedded=True,
+    cflags=SUBGHZ_SHORT_CALLS,
 )
 
 App(
@@ -227,6 +246,7 @@ App(
     requires=["subghz"],
     sources=["plugins/pager/*.c"],
     fal_embedded=True,
+    cflags=SUBGHZ_SHORT_CALLS,
 )
 
 App(
@@ -237,6 +257,7 @@ App(
     requires=["subghz"],
     sources=["plugins/x10/*.c"],
     fal_embedded=True,
+    cflags=SUBGHZ_SHORT_CALLS,
 )
 
 App(
@@ -247,4 +268,5 @@ App(
     requires=["subghz"],
     sources=["plugins/bisecur/*.c"],
     fal_embedded=True,
+    cflags=SUBGHZ_SHORT_CALLS,
 )

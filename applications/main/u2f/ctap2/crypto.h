@@ -74,10 +74,6 @@ bool fido2_crypto_p256_compute_public(
     uint8_t public_x[FIDO2_PUBLIC_KEY_LEN],
     uint8_t public_y[FIDO2_PUBLIC_KEY_LEN]);
 
-bool fido2_crypto_p256_public_valid(
-    const uint8_t public_x[FIDO2_PUBLIC_KEY_LEN],
-    const uint8_t public_y[FIDO2_PUBLIC_KEY_LEN]);
-
 bool fido2_crypto_p256_ecdh_raw(
     const Fido2P256KeyAgreement* key,
     const uint8_t peer_x[FIDO2_PUBLIC_KEY_LEN],

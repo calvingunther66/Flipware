@@ -228,6 +228,7 @@ const iButtonWorkerModeType ibutton_worker_modes[] = {
     {.quant = 1000, .start = dummy_mode_fn, .tick = dummy_mode_fn, .stop = dummy_mode_fn},
     {.quant = 1000, .start = dummy_mode_fn, .tick = dummy_mode_fn, .stop = dummy_mode_fn},
     {.quant = 1000, .start = dummy_mode_fn, .tick = dummy_mode_fn, .stop = dummy_mode_fn},
+    {.quant = 100, .start = dummy_mode_fn, .tick = dummy_mode_fn, .stop = dummy_mode_fn},
 };
 
 iButtonWriteTargetMask ibutton_write_targets_default(void) {

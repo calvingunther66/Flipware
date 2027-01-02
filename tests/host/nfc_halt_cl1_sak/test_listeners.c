@@ -28,7 +28,7 @@ static uint8_t last_sak_cl1 = 0;
 static int set_col_res_calls = 0;
 static int set_col_res_ex_calls = 0;
 
-static uint8_t last_tx[64];
+static uint8_t last_tx[258];
 static size_t last_tx_bits = 0;
 static int tx_calls = 0;
 
@@ -405,11 +405,84 @@ static void test_mf_ultralight_listener_halt(void) {
     mf_ultralight_free(data);
 }
 
+static void test_iso14443_3a_listener_256b_crc_and_fast_read(void) {
+    Nfc nfc = {};
+    MfUltralightData* data = mf_ultralight_alloc();
+    data->type = MfUltralightTypeNTAG215;
+    data->pages_total = 135;
+    data->pages_read = 135;
+    uint8_t uid7[7] = {0x04, 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF};
+    uint8_t atqa[2] = {0x44, 0x00};
+    iso14443_3a_set_uid(data->iso14443_3a_data, uid7, 7);
+    iso14443_3a_set_atqa(data->iso14443_3a_data, atqa);
+    iso14443_3a_set_sak(data->iso14443_3a_data, 0x00);
+
+    for(size_t p = 0; p < 64; p++) {
+        data->page[p].data[0] = (uint8_t)p;
+        data->page[p].data[1] = (uint8_t)(p ^ 0x55U);
+        data->page[p].data[2] = (uint8_t)(p + 1U);
+        data->page[p].data[3] = (uint8_t)(0xFFU - p);
+    }
+
+    reset_nfc_mock();
+    Iso14443_3aListener* l3a = nfc_listener_iso14443_3a.alloc(&nfc, data->iso14443_3a_data);
+    MfUltralightListener* mfu = mf_ultralight_listener.alloc(l3a, data);
+    nfc_listener_iso14443_3a.set_callback(l3a, mf_ultralight_listener.run, mfu);
+
+    /* 1. Direct 256-byte payload + 2-byte CRC succeeds and transmits 258 bytes */
+    BitBuffer* payload = bit_buffer_alloc(260);
+    uint8_t buf256[256];
+    for(size_t i = 0; i < sizeof(buf256); i++) {
+        buf256[i] = (uint8_t)(i ^ 0xA5U);
+    }
+    bit_buffer_copy_bytes(payload, buf256, sizeof(buf256));
+    assert(iso14443_3a_listener_send_standard_frame(l3a, payload) == Iso14443_3aErrorNone);
+    assert(tx_calls == 1);
+    assert(last_tx_bits == 258U * 8U);
+    assert(memcmp(last_tx, buf256, sizeof(buf256)) == 0);
+    BitBuffer* check = bit_buffer_alloc(258);
+    bit_buffer_copy_bytes(check, last_tx, 258);
+    assert(iso14443_crc_check(Iso14443CrcTypeA, check));
+
+    /* 2. 257-byte payload + 2-byte CRC exceeds 258-byte buffer -> BufferOverflow without TX */
+    uint8_t buf257[257];
+    memset(buf257, 0x33, sizeof(buf257));
+    bit_buffer_copy_bytes(payload, buf257, sizeof(buf257));
+    assert(
+        iso14443_3a_listener_send_standard_frame(l3a, payload) == Iso14443_3aErrorBufferOverflow);
+    assert(tx_calls == 1);
+
+    /* 3. 64-page MIFARE Ultralight FAST_READ (pages 0..63 -> 256 payload + 2 CRC = 258 bytes) */
+    reset_nfc_mock();
+    BitBuffer* rx = bit_buffer_alloc(16);
+    const uint8_t fast_read_cmd[3] = {0x3A, 0x00, 0x3F};
+    bit_buffer_copy_bytes(rx, fast_read_cmd, sizeof(fast_read_cmd));
+    iso14443_crc_append(Iso14443CrcTypeA, rx);
+    NfcEvent ev = {.type = NfcEventTypeRxEnd, .data = {.buffer = rx}};
+    NfcGenericEvent gev = {.protocol = NfcProtocolInvalid, .instance = &nfc, .event_data = &ev};
+    assert(nfc_listener_iso14443_3a.run(gev, l3a) == NfcCommandContinue);
+    assert(tx_calls == 1);
+    assert(last_tx_bits == 258U * 8U);
+    bit_buffer_copy_bytes(check, last_tx, 258);
+    assert(iso14443_crc_check(Iso14443CrcTypeA, check));
+    for(size_t p = 0; p < 64; p++) {
+        assert(memcmp(&last_tx[p * 4], data->page[p].data, 4) == 0);
+    }
+
+    bit_buffer_free(rx);
+    bit_buffer_free(check);
+    bit_buffer_free(payload);
+    mf_ultralight_listener.free(mfu);
+    nfc_listener_iso14443_3a.free(l3a);
+    mf_ultralight_free(data);
+}
+
 int main(void) {
     test_iso14443_3a_listener_halt();
     test_iso14443_4a_desfire_cl1_sak_and_deselect();
     test_mf_classic_listener_halt();
     test_mf_ultralight_listener_halt();
+    test_iso14443_3a_listener_256b_crc_and_fast_read();
     printf("PASS: test_listeners\n");
     return 0;
 }

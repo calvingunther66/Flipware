@@ -18,7 +18,7 @@ typedef struct {
     SubGhzRadioPreset* preset;
     DateTime datetime;
     uint32_t hash_data;
-    const SubGhzProtocol* protocol;
+    uint32_t protocol_id;
     uint16_t repeats;
     float latitude;
     float longitude;
@@ -56,19 +56,30 @@ static void subghz_history_item_free(SubGhzHistoryItem* item) {
 
 typedef struct {
     uint32_t hash_data;
-    const SubGhzProtocol* protocol;
+    uint32_t protocol_id;
     bool occupied;
 } SubGhzHistoryDedupSlot;
 
-static size_t subghz_history_dedup_hash(uint32_t hash_data, const SubGhzProtocol* protocol) {
-    uint64_t proto_bits = (uint64_t)(uintptr_t)protocol;
-    uint32_t h = hash_data ^ (uint32_t)proto_bits ^ (uint32_t)(proto_bits >> 32);
+static size_t subghz_history_dedup_hash(uint32_t hash_data, uint32_t protocol_id) {
+    uint32_t h = hash_data ^ protocol_id;
     h ^= h >> 16;
     h *= 0x85ebca6bU;
     h ^= h >> 13;
     h *= 0xc2b2ae35U;
     h ^= h >> 16;
     return (size_t)h;
+}
+
+// Protocols live in plugins that are unloaded and loaded again, at another address, while the
+// history stays. So items remember the protocol by its name (FNV-1a hash), not by pointer.
+static uint32_t subghz_history_protocol_id(const SubGhzProtocol* protocol) {
+    uint32_t h = 2166136261U;
+    const char* name = (protocol && protocol->name) ? protocol->name : "";
+    while(*name) {
+        h ^= (uint8_t)*name++;
+        h *= 16777619U;
+    }
+    return h;
 }
 
 SubGhzHistory* subghz_history_alloc(void) {
@@ -99,10 +110,13 @@ uint32_t subghz_history_get_hash_data(SubGhzHistory* instance, uint16_t idx) {
     return item->hash_data;
 }
 
-const SubGhzProtocol* subghz_history_get_protocol(SubGhzHistory* instance, uint16_t idx) {
+bool subghz_history_is_protocol(
+    SubGhzHistory* instance,
+    uint16_t idx,
+    const SubGhzProtocol* protocol) {
     furi_assert(instance);
     SubGhzHistoryItem* item = SubGhzHistoryItemArray_get(instance->history->data, idx);
-    return item->protocol;
+    return item->protocol_id == subghz_history_protocol_id(protocol);
 }
 
 uint16_t subghz_history_get_repeats(SubGhzHistory* instance, uint16_t idx) {
@@ -111,22 +125,10 @@ uint16_t subghz_history_get_repeats(SubGhzHistory* instance, uint16_t idx) {
     return item->repeats;
 }
 
-uint32_t subghz_history_get_frequency(SubGhzHistory* instance, uint16_t idx) {
-    furi_assert(instance);
-    SubGhzHistoryItem* item = SubGhzHistoryItemArray_get(instance->history->data, idx);
-    return item->preset->frequency;
-}
-
 SubGhzRadioPreset* subghz_history_get_radio_preset(SubGhzHistory* instance, uint16_t idx) {
     furi_assert(instance);
     SubGhzHistoryItem* item = SubGhzHistoryItemArray_get(instance->history->data, idx);
     return item->preset;
-}
-
-const char* subghz_history_get_preset(SubGhzHistory* instance, uint16_t idx) {
-    furi_assert(instance);
-    SubGhzHistoryItem* item = SubGhzHistoryItemArray_get(instance->history->data, idx);
-    return furi_string_get_cstr(item->preset->name);
 }
 
 float subghz_history_get_latitude(SubGhzHistory* instance, uint16_t idx) {
@@ -258,8 +260,6 @@ bool subghz_history_add_to_history(
     furi_assert(instance);
     furi_assert(context);
 
-    if(subghz_history_full(instance)) return false;
-
     SubGhzProtocolDecoderBase* decoder_base = context;
     uint32_t hash_data = subghz_protocol_decoder_base_get_hash_data_long(decoder_base);
     if((instance->code_last_hash_data == hash_data) &&
@@ -268,12 +268,17 @@ bool subghz_history_add_to_history(
         return false;
     }
 
+    // scripts/subghz_read_check.py reads this
+    FURI_LOG_I(TAG, "Received %s", decoder_base->protocol->name);
+    if(subghz_history_full(instance)) return false;
+
+    const uint32_t protocol_id = subghz_history_protocol_id(decoder_base->protocol);
     uint16_t repeats = 0;
     SubGhzHistoryItemArray_it_t it;
     SubGhzHistoryItemArray_it_last(it, instance->history->data);
     while(!SubGhzHistoryItemArray_end_p(it)) {
         SubGhzHistoryItem* search = SubGhzHistoryItemArray_ref(it);
-        if(search->hash_data == hash_data && search->protocol == decoder_base->protocol) {
+        if(search->hash_data == hash_data && search->protocol_id == protocol_id) {
             repeats = search->repeats + 1;
             break;
         }
@@ -298,7 +303,7 @@ bool subghz_history_add_to_history(
     item->preset->data_size = preset->data_size;
     furi_hal_rtc_get_datetime(&item->datetime);
     item->hash_data = hash_data;
-    item->protocol = decoder_base->protocol;
+    item->protocol_id = protocol_id;
     item->repeats = repeats;
     item->latitude = preset->latitude;
     item->longitude = preset->longitude;
@@ -384,11 +389,11 @@ void subghz_history_remove_duplicates(SubGhzHistory* instance) {
         size_t mask = capacity - 1;
         for(size_t idx = count; idx > 0; idx--) {
             SubGhzHistoryItem* item = SubGhzHistoryItemArray_get(instance->history->data, idx - 1);
-            size_t slot = subghz_history_dedup_hash(item->hash_data, item->protocol) & mask;
+            size_t slot = subghz_history_dedup_hash(item->hash_data, item->protocol_id) & mask;
             bool seen = false;
             while(table[slot].occupied) {
                 if(table[slot].hash_data == item->hash_data &&
-                   table[slot].protocol == item->protocol) {
+                   table[slot].protocol_id == item->protocol_id) {
                     seen = true;
                     break;
                 }
@@ -398,7 +403,7 @@ void subghz_history_remove_duplicates(SubGhzHistory* instance) {
                 subghz_history_item_free(item);
             } else {
                 table[slot].hash_data = item->hash_data;
-                table[slot].protocol = item->protocol;
+                table[slot].protocol_id = item->protocol_id;
                 table[slot].occupied = true;
             }
         }
@@ -416,7 +421,7 @@ void subghz_history_remove_duplicates(SubGhzHistory* instance) {
                 if(item_j->item_str == NULL) continue;
 
                 if(item_j->hash_data == item_i->hash_data &&
-                   item_j->protocol == item_i->protocol) {
+                   item_j->protocol_id == item_i->protocol_id) {
                     subghz_history_item_free(item_j);
                 }
             }

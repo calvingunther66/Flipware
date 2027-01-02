@@ -20,6 +20,8 @@ static uint8_t captured_cmds[16];
 static size_t captured_cmd_count = 0;
 static uint8_t captured_cleared_reg = 0;
 static uint8_t captured_cleared_mask = 0;
+static uint32_t captured_irq_mask = 0;
+static uint32_t captured_irq_timeout_ms = 0;
 
 static void reset_st25_capture(void) {
     memset(captured_pt_mem, 0xAA, sizeof(captured_pt_mem));
@@ -29,6 +31,8 @@ static void reset_st25_capture(void) {
     captured_cmd_count = 0;
     captured_cleared_reg = 0;
     captured_cleared_mask = 0;
+    captured_irq_mask = 0;
+    captured_irq_timeout_ms = 0;
 }
 
 void st25r3916_write_reg(const FuriHalSpiBusHandle* handle, uint8_t reg, uint8_t val) {
@@ -133,8 +137,8 @@ bool furi_hal_nfc_event_wait_for_specific_irq(
     uint32_t mask,
     uint32_t timeout_ms) {
     (void)handle;
-    (void)mask;
-    (void)timeout_ms;
+    captured_irq_mask = mask;
+    captured_irq_timeout_ms = timeout_ms;
     return true;
 }
 
@@ -457,10 +461,53 @@ static void test_nfc_worker_listener_command_routing(void) {
     nfc_free(nfc);
 }
 
+static void test_hal_listener_tx_timeout_scaling(void) {
+    const uint8_t dummy_buf[258] = {0};
+
+    /* 0 bits -> base 10 ms */
+    reset_st25_capture();
+    assert(
+        furi_hal_nfc_iso14443a.listener.tx(&furi_hal_spi_bus_handle_nfc, dummy_buf, 0) ==
+        FuriHalNfcErrorNone);
+    assert(captured_irq_mask == ST25R3916_IRQ_MASK_TXE);
+    assert(captured_irq_timeout_ms == 10U);
+
+    /* Non-byte-aligned 4-bit ACK/NAK -> 1 ms + 10 ms = 11 ms */
+    reset_st25_capture();
+    assert(
+        furi_hal_nfc_iso14443a.listener.tx(&furi_hal_spi_bus_handle_nfc, dummy_buf, 4) ==
+        FuriHalNfcErrorNone);
+    assert(captured_irq_timeout_ms == 11U);
+
+    /* 7-bit short frame -> 11 ms */
+    assert(furi_hal_nfc_iso14443a_listener_tx_timeout_ms(7) == 11U);
+
+    /* 2-byte frame (16 bits) -> 11 ms */
+    assert(furi_hal_nfc_iso14443a_listener_tx_timeout_ms(16) == 11U);
+
+    /* 117 bytes (936 bits -> 1053 on-air bits -> 10 ms + 10 ms = 20 ms) */
+    assert(furi_hal_nfc_iso14443a_listener_tx_timeout_ms(117U * 8U) == 20U);
+
+    /* 118 bytes (944 bits -> 1062 on-air bits -> 11 ms + 10 ms = 21 ms) */
+    assert(furi_hal_nfc_iso14443a_listener_tx_timeout_ms(118U * 8U) == 21U);
+
+    /* 258-byte frame (256-byte FAST_READ + 2-byte CRC -> 2322 on-air bits -> 22 ms + 10 ms = 32 ms) */
+    reset_st25_capture();
+    assert(
+        furi_hal_nfc_iso14443a.listener.tx(&furi_hal_spi_bus_handle_nfc, dummy_buf, 258U * 8U) ==
+        FuriHalNfcErrorNone);
+    assert(captured_irq_mask == ST25R3916_IRQ_MASK_TXE);
+    assert(captured_irq_timeout_ms == 32U);
+
+    /* Overflow guard: SIZE_MAX must clamp to UINT32_MAX without UB */
+    assert(furi_hal_nfc_iso14443a_listener_tx_timeout_ms(SIZE_MAX) == UINT32_MAX);
+}
+
 int main(void) {
     test_nfc_command_abi_enum_values();
     test_hal_col_res_pt_memory();
     test_hal_sleep_vs_idle_cmds();
+    test_hal_listener_tx_timeout_scaling();
     test_nfc_worker_listener_command_routing();
     printf("PASS: test_hal_transport\n");
     return 0;

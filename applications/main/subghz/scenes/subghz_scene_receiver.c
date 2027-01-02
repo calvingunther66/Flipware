@@ -133,6 +133,50 @@ void repeater_stop_callback(void* context) {
     scene_manager_handle_custom_event(subghz->scene_manager, SubGhzCustomEventViewRepeaterStop);
 }
 
+// With less heap than this there is no room for another signal: it needs a few
+// KB for its history item and the list.
+#define RECEIVER_HEADROOM  (8 * 1024)
+// What the list view takes, and each signal in it (584 and 141 bytes measured)
+#define RECEIVER_LIST_HEAP (640)
+#define RECEIVER_ITEM_HEAP (144)
+
+// The Read list only exists while Read is on screen, and signals keep coming
+// while a signal's info or the settings are open. They go to the history then,
+// and the list is made from it again on the way back. Call these three with
+// history_mutex held.
+static bool subghz_scene_receiver_has_room(SubGhz* subghz) {
+    size_t needed = RECEIVER_HEADROOM;
+    if(!subghz->receiver_list_shown) {
+        needed += RECEIVER_LIST_HEAP +
+                  RECEIVER_ITEM_HEAP * (subghz_history_get_item(subghz->history) + 1);
+    }
+    return !subghz_history_full(subghz->history) && memmgr_get_free_heap() >= needed;
+}
+
+static void subghz_scene_receiver_list_draw(SubGhz* subghz, bool enable) {
+    if(!subghz->receiver_list_shown) return;
+    if(enable) {
+        subghz_view_receiver_enable_draw_callback(subghz->subghz_receiver);
+    } else {
+        subghz_view_receiver_disable_draw_callback(subghz->subghz_receiver);
+    }
+}
+
+// Keeps the chosen signal the chosen one, as the list does
+static void subghz_scene_receiver_delete_item(SubGhz* subghz, uint16_t idx) {
+    subghz_history_delete_item(subghz->history, idx);
+    if(subghz->receiver_list_shown) {
+        subghz_view_receiver_delete_item(subghz->subghz_receiver, idx);
+        subghz->idx_menu_chosen = subghz_view_receiver_get_idx_menu(subghz->subghz_receiver);
+    } else if(
+        subghz->idx_menu_chosen &&
+        (subghz->idx_menu_chosen > idx ||
+         subghz->idx_menu_chosen == subghz_history_get_item(subghz->history))) {
+        subghz->idx_menu_chosen--;
+    }
+}
+
+// Called in the radio worker's thread
 static void subghz_scene_add_to_history_callback(
     SubGhzReceiver* receiver,
     SubGhzProtocolDecoderBase* decoder_base,
@@ -143,6 +187,8 @@ static void subghz_scene_add_to_history_callback(
     SubGhzHistory* history = subghz->history;
     FuriString* item_name = furi_string_alloc();
     FuriString* item_time = furi_string_alloc();
+
+    furi_check(furi_mutex_acquire(subghz->history_mutex, FuriWaitForever) == FuriStatusOk);
     uint16_t idx = subghz_history_get_item(history);
 
     SubGhzRadioPreset preset = subghz_txrx_get_preset(subghz->txrx);
@@ -154,30 +200,24 @@ static void subghz_scene_add_to_history_callback(
         preset.longitude = 0;
     }
 
-    // Free old captures while there is less than this much heap: a capture
-    // needs a few KB for its history item and the menu, and the history's own
-    // "full" limit (4 KB) left too little, so the app ran out of memory.
-    const size_t delete_old_headroom = 8 * 1024;
-    if(subghz->last_settings->delete_old_signals &&
-       (subghz_history_full(subghz->history) || memmgr_get_free_heap() < delete_old_headroom)) {
-        subghz_view_receiver_disable_draw_callback(subghz->subghz_receiver);
+    bool has_room = subghz_scene_receiver_has_room(subghz);
+    if(subghz->last_settings->delete_old_signals && !has_room) {
+        subghz_scene_receiver_list_draw(subghz, false);
 
-        while(idx > 0 && (subghz_history_full(subghz->history) ||
-                          memmgr_get_free_heap() < delete_old_headroom)) {
-            subghz_history_delete_item(subghz->history, 0);
-            subghz_view_receiver_delete_item(subghz->subghz_receiver, 0);
+        while(idx > 0 && !has_room) {
+            subghz_scene_receiver_delete_item(subghz, 0);
             idx--;
+            has_room = subghz_scene_receiver_has_room(subghz);
         }
 
-        subghz_view_receiver_enable_draw_callback(subghz->subghz_receiver);
+        subghz_scene_receiver_list_draw(subghz, true);
         if(idx == 0) {
             subghz_rx_key_state_set(subghz, SubGhzRxKeyStateStart);
         }
-        subghz_scene_receiver_update_statusbar(subghz);
-        subghz->idx_menu_chosen = subghz_view_receiver_get_idx_menu(subghz->subghz_receiver);
+        if(subghz->receiver_list_shown) subghz_scene_receiver_update_statusbar(subghz);
     }
 
-    if(subghz_history_add_to_history(history, decoder_base, &preset)) {
+    if(has_room && subghz_history_add_to_history(history, decoder_base, &preset)) {
         furi_string_reset(item_name);
         furi_string_reset(item_time);
 
@@ -191,35 +231,34 @@ static void subghz_scene_add_to_history_callback(
             if(subghz->remove_duplicates) {
                 // Look in history for signal hash
                 uint32_t hash_data = subghz_protocol_decoder_base_get_hash_data_long(decoder_base);
-                subghz_view_receiver_disable_draw_callback(subghz->subghz_receiver);
+                subghz_scene_receiver_list_draw(subghz, false);
                 for(uint16_t i = idx; i > 0; i--) {
                     i--; // Iterating in reverse with off by one
                     if(subghz_history_get_hash_data(subghz->history, i) == hash_data &&
-                       subghz_history_get_protocol(subghz->history, i) == decoder_base->protocol) {
+                       subghz_history_is_protocol(subghz->history, i, decoder_base->protocol)) {
                         // Remove previous instance and update menu index
-                        subghz_history_delete_item(subghz->history, i);
-                        subghz_view_receiver_delete_item(subghz->subghz_receiver, i);
+                        subghz_scene_receiver_delete_item(subghz, i);
                         idx--;
                     }
                     i++;
                 }
                 // Restore ui state
-                subghz->idx_menu_chosen =
-                    subghz_view_receiver_get_idx_menu(subghz->subghz_receiver);
-                subghz_view_receiver_enable_draw_callback(subghz->subghz_receiver);
+                subghz_scene_receiver_list_draw(subghz, true);
                 if(idx == 0) {
                     subghz_rx_key_state_set(subghz, SubGhzRxKeyStateStart);
                 }
             }
 
-            subghz_history_get_text_item_menu(history, item_name, idx);
-            subghz_history_get_time_item_menu(history, item_time, idx);
-            subghz_view_receiver_add_item_to_menu(
-                subghz->subghz_receiver,
-                furi_string_get_cstr(item_name),
-                furi_string_get_cstr(item_time),
-                subghz_history_get_type_protocol(history, idx),
-                subghz_history_get_repeats(history, idx));
+            if(subghz->receiver_list_shown) {
+                subghz_history_get_text_item_menu(history, item_name, idx);
+                subghz_history_get_time_item_menu(history, item_time, idx);
+                subghz_view_receiver_add_item_to_menu(
+                    subghz->subghz_receiver,
+                    furi_string_get_cstr(item_name),
+                    furi_string_get_cstr(item_time),
+                    subghz_history_get_type_protocol(history, idx),
+                    subghz_history_get_repeats(history, idx));
+            }
 
             if(decoder_base->protocol->flag & SubGhzProtocolFlag_Save &&
                subghz->last_settings->autosave) {
@@ -247,7 +286,7 @@ static void subghz_scene_add_to_history_callback(
                 furi_string_free(path);
             }
 
-            subghz_scene_receiver_update_statusbar(subghz);
+            if(subghz->receiver_list_shown) subghz_scene_receiver_update_statusbar(subghz);
             if(!subghz->last_settings->delete_old_signals &&
                subghz_history_full(subghz->history)) {
                 subghz->state_notifications = SubGhzNotificationStateIDLE;
@@ -258,9 +297,22 @@ static void subghz_scene_add_to_history_callback(
         }
         subghz_rx_key_state_set(subghz, SubGhzRxKeyStateAddKey);
     }
+    furi_mutex_release(subghz->history_mutex);
     subghz_receiver_reset(receiver);
     furi_string_free(item_name);
     furi_string_free(item_time);
+}
+
+static void subghz_scene_receiver_rx_start(SubGhz* subghz) {
+    subghz_txrx_rx_start(subghz->txrx);
+
+    //to use a universal decoder, we are looking for a link to it
+    furi_check(
+        subghz_txrx_load_decoder_by_name_protocol(subghz->txrx, SUBGHZ_PROTOCOL_BIN_RAW_NAME));
+    if((subghz->filter & SubGhzProtocolFlag_BinRAW) == 0) {
+        subghz_protocol_decoder_bin_raw_free_buffers(
+            (SubGhzProtocolDecoderBinRAW*)subghz_txrx_get_decoder(subghz->txrx));
+    }
 }
 
 void subghz_scene_receiver_on_enter(void* context) {
@@ -272,6 +324,8 @@ void subghz_scene_receiver_on_enter(void* context) {
     FuriString* item_name = furi_string_alloc();
     FuriString* item_time = furi_string_alloc();
 
+    // Signals may still be coming in: none gets between the list and the history
+    furi_check(furi_mutex_acquire(subghz->history_mutex, FuriWaitForever) == FuriStatusOk);
     if(subghz_rx_key_state_get(subghz) == SubGhzRxKeyStateIDLE) {
         subghz_txrx_set_preset_internal(
             subghz->txrx,
@@ -313,6 +367,8 @@ void subghz_scene_receiver_on_enter(void* context) {
             subghz_history_get_repeats(history, i));
         subghz_rx_key_state_set(subghz, SubGhzRxKeyStateAddKey);
     }
+    subghz->receiver_list_shown = true;
+    furi_mutex_release(subghz->history_mutex);
     furi_string_free(item_name);
     furi_string_free(item_time);
 
@@ -359,22 +415,15 @@ void subghz_scene_receiver_on_enter(void* context) {
         subghz->repeater_bin_raw_was_off = false;
     }
 
-    subghz_txrx_rx_start(subghz->txrx);
+    subghz_txrx_plugins_load(subghz->txrx);
+    subghz_scene_receiver_rx_start(subghz);
     subghz_view_receiver_set_idx_menu(subghz->subghz_receiver, subghz->idx_menu_chosen);
-
-    //to use a universal decoder, we are looking for a link to it
-    furi_check(
-        subghz_txrx_load_decoder_by_name_protocol(subghz->txrx, SUBGHZ_PROTOCOL_BIN_RAW_NAME));
-    if((subghz->filter & SubGhzProtocolFlag_BinRAW) == 0) {
-        subghz_protocol_decoder_bin_raw_free_buffers(
-            (SubGhzProtocolDecoderBinRAW*)subghz_txrx_get_decoder(subghz->txrx));
-    }
 
     subghz_scene_receiver_update_statusbar(subghz);
 
     subghz_view_receiver_set_lock(subghz->subghz_receiver, subghz_is_locked(subghz));
 
-    view_dispatcher_switch_to_view(subghz->view_dispatcher, SubGhzViewIdReceiver);
+    subghz_switch_to_view(subghz, SubGhzViewIdReceiver);
 }
 
 bool subghz_scene_receiver_on_event(void* context, SceneManagerEvent event) {
@@ -477,7 +526,7 @@ bool subghz_scene_receiver_on_event(void* context, SceneManagerEvent event) {
             subghz_txrx_stop(subghz->txrx);
             subghz_history_delete_item(
                 subghz->history, subghz_history_get_last_index(subghz->history) - 1);
-            subghz_txrx_rx_start(subghz->txrx);
+            subghz_scene_receiver_rx_start(subghz);
             subghz_txrx_hopper_unpause(subghz->txrx);
             subghz_rx_key_state_set(subghz, SubGhzRxKeyStateStart);
             subghz->state_notifications = SubGhzNotificationStateRx;
@@ -502,7 +551,7 @@ bool subghz_scene_receiver_on_event(void* context, SceneManagerEvent event) {
         case SubGhzCustomEventViewReceiverOKRelease:
             if(subghz_rx_key_state_get(subghz) == SubGhzRxKeyStateTX) {
                 subghz_txrx_stop(subghz->txrx);
-                subghz_txrx_rx_start(subghz->txrx);
+                subghz_scene_receiver_rx_start(subghz);
                 subghz_txrx_hopper_unpause(subghz->txrx);
                 subghz_rx_key_state_set(subghz, SubGhzRxKeyStateStart);
                 subghz->state_notifications = SubGhzNotificationStateRx;
@@ -587,5 +636,9 @@ bool subghz_scene_receiver_on_event(void* context, SceneManagerEvent event) {
 
 void subghz_scene_receiver_on_exit(void* context) {
     SubGhz* subghz = context;
+    // Waits for a signal that is being added, no later one touches the list
+    furi_check(furi_mutex_acquire(subghz->history_mutex, FuriWaitForever) == FuriStatusOk);
+    subghz->receiver_list_shown = false;
+    furi_mutex_release(subghz->history_mutex);
     subghz_release_lazy_view(subghz, SubGhzViewIdReceiver);
 }

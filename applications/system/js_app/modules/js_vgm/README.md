@@ -1,4 +1,4 @@
-The files imu.c, imu.h, and ICM42688P are from https://github.com/flipperdevices/flipperzero-game-engine.git
+The files imu.c and imu.h, and lib/icm42688p, are from https://github.com/flipperdevices/flipperzero-game-engine.git
 
 Please see that file for the license.
 
@@ -26,4 +26,21 @@ if (vgm.present()) {
 }
 ```
 
-The CLI has the same thing: `vgm gpio <pin> <mode|write|read|adc> [arg]`.
+`gpioReadMany()` and `gpioWriteMany()` do several pins in one round trip, and
+`gpioWatch()` and `gpioNextEdge()` get level changes from the module.
+
+## Buses and PWM (Flipware)
+
+`i2c()`, `spi()`, `uart()` and `pwm()` are on the same pins, through
+`CoprocTaskBus` (`applications/services/coproc/coproc_bus.h`). What a script
+opened is closed when it ends.
+
+```js
+let vgm = require("vgm");
+let i2c = vgm.i2c(16, 17); // SDA, SCL
+print("devices:", i2c.scan().length);
+let id = i2c.writeRead(0x76, [0xD0], 1); // chip ID of a BME280
+if (id !== undefined) print("chip", Uint8Array(id)[0]);
+```
+
+The CLI has the same things: run `vgm` to list them.

@@ -67,9 +67,28 @@ SubGhzPluginsModulation subghz_plugins_modulation_for_preset(const char* preset_
 bool subghz_plugins_select(SubGhzPlugins* instance, SubGhzPluginsModulation modulation);
 
 /**
- * @brief Make sure the bundle that holds a protocol is loaded (for opening a saved file,
- * whatever the current modulation is). Does nothing for a firmware protocol or an unknown name.
- * @return true if a bundle was loaded, so the receiver has to be allocated again
+ * @brief Is the set for this modulation already loaded, as far as it fits?
+ * If so there is no reason to free the receiver and call subghz_plugins_select().
+ */
+bool subghz_plugins_is_selected(SubGhzPlugins* instance, SubGhzPluginsModulation modulation);
+
+/** @brief Have the next subghz_plugins_is_selected() say no. */
+void subghz_plugins_invalidate(SubGhzPlugins* instance);
+
+/**
+ * @brief Unload every bundle, to give their memory to something else.
+ * The receiver and transmitters built from the registry must be freed before.
+ * @return true if any was loaded, so the receiver has to be allocated again
+ */
+bool subghz_plugins_unload_all(SubGhzPlugins* instance);
+
+/**
+ * @brief Make sure the bundle that holds a protocol is loaded (for a saved file or a captured
+ * signal, whatever the current modulation is). Does nothing for a firmware protocol or an unknown
+ * name. When memory is short, the bundles that subghz_plugins_select() loaded are unloaded for it.
+ * The bundle stays loaded until subghz_plugins_unpin().
+ * The receiver and transmitters built from the old registry must be freed before.
+ * @return true if the registry changed, so the receiver has to be allocated again
  */
 bool subghz_plugins_ensure_protocol(SubGhzPlugins* instance, const char* protocol_name);
 
@@ -78,6 +97,9 @@ bool subghz_plugins_ensure_protocol(SubGhzPlugins* instance, const char* protoco
  * Use it to know whether the receiver has to be freed before calling it.
  */
 bool subghz_plugins_protocol_needs_load(SubGhzPlugins* instance, const char* protocol_name);
+
+/** @brief Let the next subghz_plugins_select() unload what was loaded for a single protocol. */
+void subghz_plugins_unpin(SubGhzPlugins* instance);
 
 /**
  * @brief The registry to give to the environment: firmware protocols, then plugin protocols.
@@ -111,10 +133,6 @@ uint32_t subghz_plugins_get_disabled_mask(SubGhzPlugins* instance);
 
 /** @brief Reconcile cached skip reasons after committing disabled-mask changes. */
 void subghz_plugins_apply_disabled_changes(SubGhzPlugins* instance, uint32_t changed_mask);
-
-/** @brief Why the given bundle was skipped on the last load attempt. */
-SubGhzPluginSkipReason
-    subghz_plugins_get_bundle_skip_reason(SubGhzPlugins* instance, size_t index);
 
 /** @brief Current status of the given bundle (Loaded, Off, Low RAM, Missing, or Idle). */
 SubGhzPluginStatus subghz_plugins_get_bundle_status(SubGhzPlugins* instance, size_t index);
