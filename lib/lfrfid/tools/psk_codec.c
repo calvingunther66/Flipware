@@ -71,7 +71,8 @@ static bool lfrfid_psk_decoder_feed_buffer(
     size_t bit_count = (time / config->us_per_bit);
     bool result = false;
 
-    if(bit_count < config->encoded_bit_size) {
+    // A PSK2 frame with a single 1 in it keeps the phase for exactly one frame
+    if(bit_count <= config->encoded_bit_size) {
         for(size_t i = 0; i < bit_count; i++) {
             bit_lib_push_bit(data, config->encoded_data_size, polarity);
             if(config->can_be_decoded(data)) {
