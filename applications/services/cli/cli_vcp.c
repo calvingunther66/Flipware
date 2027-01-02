@@ -17,6 +17,11 @@
 #define VCP_IF_NUM        0
 #define VCP_MESSAGE_Q_LEN 8
 
+// A shell takes 6 KB, and a failed malloc stops the Flipper. The rest is for its commands and
+// for the app that is running
+#define VCP_SHELL_MIN_FREE_HEAP  (12 * 1024U)
+#define VCP_SHELL_MIN_FREE_BLOCK (CLI_SHELL_STACK_SIZE + 1024U)
+
 #ifdef CLI_VCP_TRACE
 #define VCP_TRACE(...) FURI_LOG_T(__VA_ARGS__)
 #else
@@ -96,10 +101,14 @@ static void cli_vcp_maybe_send_data(CliVcp* cli_vcp) {
  *   - data was read out of the pipe.
  */
 static void cli_vcp_maybe_receive_data(CliVcp* cli_vcp) {
-    if(!cli_vcp->own_pipe) return;
+    uint8_t buf[USB_CDC_PKT_LEN];
+    if(!cli_vcp->own_pipe) {
+        // No memory for a shell: what was typed must not wait for the next one
+        if(cli_vcp->is_connected) furi_hal_cdc_receive(VCP_IF_NUM, buf, sizeof(buf));
+        return;
+    }
     if(pipe_spaces_available(cli_vcp->own_pipe) < USB_CDC_PKT_LEN) return;
 
-    uint8_t buf[USB_CDC_PKT_LEN];
     size_t length = furi_hal_cdc_receive(VCP_IF_NUM, buf, sizeof(buf));
     VCP_TRACE(TAG, "cdc_receive length=%zu", length);
     furi_check(pipe_send(cli_vcp->own_pipe, buf, length) == length);
@@ -182,6 +191,18 @@ static void cli_vcp_locked_motd(void* context) {
 }
 
 static void cli_vcp_shell_start(CliVcp* cli_vcp) {
+    if(memmgr_get_free_heap() < VCP_SHELL_MIN_FREE_HEAP ||
+       memmgr_heap_get_max_free_block() < VCP_SHELL_MIN_FREE_BLOCK) {
+        FURI_LOG_W(TAG, "No memory for a shell: %zu free", memmgr_get_free_heap());
+        static const char message[] = "\r\nNot enough memory. Close the app and reconnect.\r\n";
+        static_assert(sizeof(message) <= USB_CDC_PKT_LEN);
+        if(!cli_vcp->is_currently_transmitting) {
+            cli_vcp->is_currently_transmitting = true;
+            furi_hal_cdc_send(VCP_IF_NUM, (uint8_t*)message, sizeof(message) - 1);
+        }
+        return;
+    }
+
     PipeSideBundle bundle = pipe_alloc(VCP_BUF_SIZE, 1);
     cli_vcp->own_pipe = bundle.alices_side;
     cli_vcp->shell_pipe = bundle.bobs_side;
@@ -203,6 +224,8 @@ static void cli_vcp_shell_start(CliVcp* cli_vcp) {
 }
 
 static void cli_vcp_shell_stop(CliVcp* cli_vcp) {
+    if(!cli_vcp->shell) return; // there was no memory for it
+
     // disconnect our side of the pipe
     pipe_detach_from_event_loop(cli_vcp->own_pipe);
     pipe_free(cli_vcp->own_pipe);
