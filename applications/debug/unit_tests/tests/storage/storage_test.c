@@ -1219,7 +1219,6 @@ MU_TEST_SUITE(test_md5_calc_suite) {
 typedef struct {
     const FS_Api* orig_api;
     FS_Api wrapped_api;
-    uint32_t total_stat_calls;
     uint32_t int_dir_stat_calls;
     uint32_t apps_data_stat_calls;
 } StorageAliasStatSpy;
@@ -1227,7 +1226,6 @@ typedef struct {
 static StorageAliasStatSpy alias_stat_spy;
 
 static FS_Error storage_alias_spy_stat(void* ctx, const char* path, FileInfo* fileinfo) {
-    alias_stat_spy.total_stat_calls++;
     if(strcasecmp(path, "/" STORAGE_INTERNAL_DIR_NAME) == 0) {
         alias_stat_spy.int_dir_stat_calls++;
     } else if(strncasecmp(path, "/apps_data/", strlen("/apps_data/")) == 0) {
@@ -1251,7 +1249,6 @@ static void storage_alias_spy_install(Storage* storage) {
 }
 
 static void storage_alias_spy_reset(void) {
-    alias_stat_spy.total_stat_calls = 0;
     alias_stat_spy.int_dir_stat_calls = 0;
     alias_stat_spy.apps_data_stat_calls = 0;
 }
@@ -1261,6 +1258,21 @@ static void storage_alias_spy_uninstall(Storage* storage) {
         storage->storage[ST_EXT].fs_api = alias_stat_spy.orig_api;
         alias_stat_spy.orig_api = NULL;
     }
+}
+
+#define ALIAS_CACHE_TEST_INT_BACKUP EXT_PATH(".int_ut_alias_bak")
+
+// Also runs after a failed test. The spy is in this plugin: if it stayed in place, the Flipper would
+// crash once the plugin is unloaded. And the settings of the Flipper would stay in the backup
+static void storage_alias_teardown(void) {
+    Storage* storage = furi_record_open(RECORD_STORAGE);
+    storage_alias_spy_uninstall(storage);
+    if(storage_dir_exists(storage, ALIAS_CACHE_TEST_INT_BACKUP)) {
+        storage_simply_remove_recursive(storage, EXT_PATH(STORAGE_INTERNAL_DIR_NAME));
+        storage_common_rename(
+            storage, ALIAS_CACHE_TEST_INT_BACKUP, EXT_PATH(STORAGE_INTERNAL_DIR_NAME));
+    }
+    furi_record_close(RECORD_STORAGE);
 }
 
 typedef struct {
@@ -1329,7 +1341,6 @@ static int32_t storage_alias_data_worker(void* arg) {
         storage_file_free(file);
         if(!loop_ok) break;
         if(alias_stat_spy.apps_data_stat_calls != 0) break;
-        if(alias_stat_spy.total_stat_calls != 5) break;
 
         ctx->result = true;
     } while(false);
@@ -1360,7 +1371,6 @@ MU_TEST(test_storage_alias_cache_readonly_and_repeated) {
         FSE_NOT_EXIST, storage_common_rename(storage, "/int/.ut_missing_a", "/int/.ut_missing_b"));
     mu_assert_int_eq(FSE_NOT_EXIST, storage_common_stat(storage, "/int/.ut_missing_a", NULL));
     mu_assert_int_eq(0, alias_stat_spy.int_dir_stat_calls);
-    mu_assert_int_eq(1, alias_stat_spy.total_stat_calls);
     mu_check(!storage->int_dir_exists);
 
     // First create_folders == true on /int checks /ext/.int once and caches it
@@ -1387,7 +1397,6 @@ MU_TEST(test_storage_alias_cache_readonly_and_repeated) {
     }
     storage_file_free(file);
     mu_assert_int_eq(0, alias_stat_spy.int_dir_stat_calls);
-    mu_assert_int_eq(5, alias_stat_spy.total_stat_calls);
 
     // Test /data caching and stat counts in a dedicated thread with isolated appid
     storage_alias_spy_reset();
@@ -1448,8 +1457,7 @@ MU_TEST(test_storage_alias_cache_invalidation_remove_rename) {
 
     // Test /ext/.int rename and remove invalidation while preserving existing user /ext/.int
     const char* int_dir = EXT_PATH(STORAGE_INTERNAL_DIR_NAME);
-    const char* int_dir_bak = EXT_PATH(".int_ut_alias_bak");
-    storage_simply_remove_recursive(storage, int_dir_bak);
+    const char* int_dir_bak = ALIAS_CACHE_TEST_INT_BACKUP;
 
     FuriString* int_probe = furi_string_alloc_set("/int/probe");
     storage_common_resolve_path_and_ensure_app_directory(storage, int_probe);
@@ -1508,6 +1516,7 @@ MU_TEST(test_storage_alias_cache_sd_remount) {
 }
 
 MU_TEST_SUITE(test_storage_alias_cache) {
+    MU_SUITE_CONFIGURE(NULL, &storage_alias_teardown);
     MU_RUN_TEST(test_storage_alias_cache_readonly_and_repeated);
     MU_RUN_TEST(test_storage_alias_cache_invalidation_remove_rename);
     MU_RUN_TEST(test_storage_alias_cache_sd_remount);

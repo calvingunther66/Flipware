@@ -577,6 +577,8 @@ MU_TEST(infrared_test_projector_database) {
     infrared_brute_force_add_record(test->brutedb, i++, "Mute");
     infrared_brute_force_add_record(test->brutedb, i++, "Vol_up");
     infrared_brute_force_add_record(test->brutedb, i++, "Vol_dn");
+    infrared_brute_force_add_record(test->brutedb, i++, "Play");
+    infrared_brute_force_add_record(test->brutedb, i++, "Pause");
 
     mu_assert(
         infrared_brute_force_calculate_messages(test->brutedb) == InfraredErrorCodeNone,

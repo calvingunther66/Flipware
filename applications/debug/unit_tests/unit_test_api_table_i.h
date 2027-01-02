@@ -27,6 +27,8 @@ static constexpr auto unit_tests_api_table = sort(create_array_t<sym_entry>(
     API_SLOT_SYMBOL(texkom_make_blank, ModuleSlotIdNfc),
     API_METHOD(furi_hal_nfc_iso14443a_listener_tx_timeout_ms, uint32_t, (size_t)),
     API_METHOD(rpc_system_storage_get_error, PB_CommandStatus, (FS_Error)),
+    API_METHOD(rpc_system_storage_get_stats, void, (RpcStorageStats*)),
+    API_METHOD(rpc_system_storage_reset_stats, void, (void)),
     API_METHOD(xQueueSemaphoreTake, BaseType_t, (QueueHandle_t, TickType_t)),
     API_METHOD(
         xTaskGenericNotify,
