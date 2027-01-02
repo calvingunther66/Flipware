@@ -793,6 +793,11 @@ SubGhzTxRxStartTxState subghz_txrx_tx_start(SubGhzTxRx* instance, FlipperFormat*
     return SubGhzTxRxStartTxStateOk;
 }
 
+void dialog_message_show_storage_error(DialogsApp* context, const char* error_text) {
+    UNUSED(context);
+    UNUSED(error_text);
+}
+
 /* ---- Test 1: RSSI redraw gating ---- */
 static void test_rssi_gating(void) {
     SubGhzViewReceiver* receiver = subghz_view_receiver_alloc();

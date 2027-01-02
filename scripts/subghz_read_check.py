@@ -223,6 +223,23 @@ class Session:
         time.sleep(3.0)
         return self.running()
 
+    def hold_back(self, frequency, names=("princeton", "holtek", "came")):
+        """Holding Back in Read asks about the signals: stay and receive, then leave"""
+        self.mon.press("back", 900)
+        time.sleep(1.5)
+        self.mon.press("right")  # Stay
+        time.sleep(3.0)
+        for name in names:
+            if self.decodes(name, REMOTES_433[name], frequency) is None:
+                return False
+        self.mon.press("back", 900)
+        time.sleep(1.5)
+        self.mon.press("left")  # Continue, to the menu
+        time.sleep(1.5)
+        self.mon.press("ok")  # Read, with an empty list
+        time.sleep(3.0)
+        return self.running()
+
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
@@ -292,14 +309,14 @@ def main():
                         0 < shortest < 600,
                         f"shortest pulse {shortest} us",
                     )
-                for label, key, hold, back in (
-                    ("receive while the settings are open", "left", 100, "back"),
-                    ("receive after a long Back out of Read", "back", 900, "ok"),
-                ):
-                    ok = ok and check(
-                        label,
-                        session.receive_away_from_list(frequency, key, hold, back),
-                    )
+                ok = ok and check(
+                    "receive while the settings are open",
+                    session.receive_away_from_list(frequency, "left", 100, "back"),
+                )
+                ok = ok and check(
+                    "hold Back in Read: stay and receive, then discard",
+                    session.hold_back(frequency),
+                )
                 if not ok:
                     print(bench.uart_text(every=True)[-3000:])
                     return 1
