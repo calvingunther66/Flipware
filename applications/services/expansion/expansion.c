@@ -283,7 +283,8 @@ static void
     }
 }
 
-static void expansion_control_handler_relink(Expansion* instance, const ExpansionMessageData* data) {
+static void
+    expansion_control_handler_relink(Expansion* instance, const ExpansionMessageData* data) {
     UNUSED(data);
     if(instance->state != ExpansionStateConnectionEstablished) {
         return;

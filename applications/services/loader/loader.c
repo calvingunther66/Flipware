@@ -626,6 +626,8 @@ static LoaderMessageLoaderStatusResult loader_start_external_app(
             result.value = loader_make_status_error(
                 LoaderStatusErrorInternal, error_message, "Preload failed, %s: %s", path, err_msg);
             result.error = loader_status_error_from_preload_status(preload_res);
+            // Not now, for the VGM may be what started this app, but the next attempt can fit
+            if(preload_res == FlipperApplicationPreloadStatusNotEnoughMemory) expansion_relink();
             break;
         }
 
