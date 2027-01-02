@@ -52,6 +52,7 @@ typedef enum {
     ExpansionMessageTypeIsConnected,
     ExpansionMessageTypeCoprocSend,
     ExpansionMessageTypeCoprocCancel,
+    ExpansionMessageTypeRelink,
 } ExpansionMessageType;
 
 // Points to a struct on the calling thread's stack; the handler validates
@@ -282,6 +283,16 @@ static void
     }
 }
 
+static void expansion_control_handler_relink(Expansion* instance, const ExpansionMessageData* data) {
+    UNUSED(data);
+    if(instance->state != ExpansionStateConnectionEstablished) {
+        return;
+    }
+
+    expansion_worker_stop(instance->worker);
+    expansion_control_handler_module_disconnected(instance, NULL);
+}
+
 typedef void (*ExpansionControlHandler)(Expansion*, const ExpansionMessageData*);
 
 static const ExpansionControlHandler expansion_control_handlers[] = {
@@ -295,6 +306,7 @@ static const ExpansionControlHandler expansion_control_handlers[] = {
     [ExpansionMessageTypeIsConnected] = expansion_control_handler_is_connected,
     [ExpansionMessageTypeCoprocSend] = expansion_control_handler_coproc_send,
     [ExpansionMessageTypeCoprocCancel] = expansion_control_handler_coproc_cancel,
+    [ExpansionMessageTypeRelink] = expansion_control_handler_relink,
 };
 
 static int32_t expansion_control(void* context) {
@@ -408,6 +420,16 @@ bool expansion_is_connected(Expansion* instance) {
     api_lock_wait_unlock_and_free(message.api_lock);
 
     return is_connected;
+}
+
+void expansion_relink(void) {
+    Expansion* instance = furi_record_open(RECORD_EXPANSION);
+    const ExpansionMessage message = {
+        .type = ExpansionMessageTypeRelink,
+        .api_lock = NULL, // The caller doesn't wait
+    };
+    furi_message_queue_put(instance->queue, &message, 0);
+    furi_record_close(RECORD_EXPANSION);
 }
 
 void expansion_set_listen_serial(Expansion* instance, FuriHalSerialId serial_id) {

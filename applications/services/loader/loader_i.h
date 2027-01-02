@@ -22,6 +22,7 @@ typedef struct {
     FlipperApplication* fap;
 
     bool unloaded_asset_packs;
+    uint32_t link_generation; // of the expansion link, before the app was loaded
 } LoaderAppData;
 
 struct Loader {

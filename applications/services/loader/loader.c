@@ -11,6 +11,7 @@
 #include <flipper_application/flipper_application.h>
 #include <flipper_application/module_slots/module_slot_i.h>
 #include <loader/firmware_api/firmware_api.h>
+#include <expansion/expansion_module_present.h>
 
 #include <momentum/asset_packs.h>
 
@@ -819,6 +820,8 @@ static LoaderMessageLoaderStatusResult loader_do_start_by_name(
             break;
         }
 
+        loader->app.link_generation = expansion_get_connection_generation();
+
         LoaderEvent event;
         event.type = LoaderEventTypeApplicationBeforeLoad;
         furi_pubsub_publish(loader->pubsub, &event);
@@ -984,6 +987,12 @@ static void loader_do_app_closed(Loader* loader) {
     furi_pubsub_publish(loader->pubsub, &event);
     if(loader->app.unloaded_asset_packs) {
         asset_packs_init();
+    }
+
+    // Writing a module to flash can drop the link to the VGM. What a new one allocated while the
+    // app was running is now in the middle of the heap, and the next app might not fit
+    if(loader->app.link_generation != expansion_get_connection_generation()) {
+        expansion_relink();
     }
 
     loader_do_next_deferred_launch_if_available(loader);
