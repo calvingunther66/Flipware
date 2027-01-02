@@ -463,8 +463,19 @@ static void test_bin_raw_decoder_uneven_pauses(void) {
 
     /* So are pauses whose tolerance of 20 % does not fit in 16 bits */
     const uint32_t wide[] = {
-        330000, 360000, 340000, 350000, 330000, 360000, 340000, 350000, 330000, 360000, 340000,
-        350000, 330000};
+        330000,
+        360000,
+        340000,
+        350000,
+        330000,
+        360000,
+        340000,
+        350000,
+        330000,
+        360000,
+        340000,
+        350000,
+        330000};
     assert(feed_with_pauses(wide, 13) == 1);
 }
 

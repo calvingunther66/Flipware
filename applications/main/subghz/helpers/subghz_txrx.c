@@ -562,10 +562,10 @@ static bool subghz_txrx_tx_has_memory(const char* protocol_name) {
         const char* name;
         uint16_t upload; // in LevelDuration
     } large[] = {
-        {SUBGHZ_PROTOCOL_BIN_RAW_NAME, 2560 + 128}, // and 512 bytes of data
-        {SUBGHZ_PROTOCOL_NICE_FLOR_S_NAME, 2400},
-        {SUBGHZ_PROTOCOL_HORMANN_HSM_NAME, 1850},
-        {SUBGHZ_PROTOCOL_CAME_TWEE_NAME, 1536},
+        {"BinRAW", 2560 + 128}, // and 512 bytes of data
+        {"Nice FloR-S", 2400},
+        {"Hormann HSM", 1850},
+        {"CAME TWEE", 1536},
     };
     size_t upload = 1100; // KeeLoq, the largest of the others
     for(size_t i = 0; i < COUNT_OF(large); i++) {
@@ -577,7 +577,11 @@ static bool subghz_txrx_tx_has_memory(const char* protocol_name) {
     const size_t max_block = memmgr_heap_get_max_free_block();
     if(free_heap >= needed + SUBGHZ_TXRX_TX_HEAP_RESERVE && max_block >= needed) return true;
     FURI_LOG_E(
-        TAG, "No memory to send: %zu free (max block %zu), %zu needed", free_heap, max_block, needed);
+        TAG,
+        "No memory to send: %zu free (max block %zu), %zu needed",
+        free_heap,
+        max_block,
+        needed);
     return false;
 }
 
